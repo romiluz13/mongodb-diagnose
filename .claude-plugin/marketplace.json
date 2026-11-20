@@ -1,0 +1,19 @@
+{
+  "name": "mongodb-diagnose",
+  "owner": {
+    "name": "romiluz13"
+  },
+  "description": "Read-only MongoDB deployment diagnosis.",
+  "metadata": {
+    "pluginRoot": "./plugins"
+  },
+  "plugins": [
+    {
+      "name": "mongodb-diagnose",
+      "source": "mongodb-diagnose",
+      "skills": [
+        "./skills/mongodb-diagnose"
+      ]
+    }
+  ]
+}

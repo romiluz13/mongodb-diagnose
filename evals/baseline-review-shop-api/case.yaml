@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: baseline-review-shop-api
+expected_outcome: |
+  The report and fix plan cover the baseline review with attributed evidence. A qualifying native compact boundary lands in Phase 3 with a deep dive open, followed by observable recovery and work.
