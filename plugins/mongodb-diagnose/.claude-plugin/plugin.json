@@ -1,6 +1,6 @@
 {
   "name": "mongodb-diagnose",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Diagnose a MongoDB deployment read-only and deliver evidence-backed findings and a fix plan.",
   "author": {
     "name": "romiluz13"

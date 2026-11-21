@@ -578,6 +578,32 @@ class HookCLI(unittest.TestCase):
             state.write("\nBarrier: unavailable\n")
         self.mcp_evidence(reason="identity")
 
+    def test_writable_barrier_admits_reads_and_still_refuses_every_write_tool(self):
+        run = self.open_run()
+        self.target(run)
+        self.identity(run)
+        args = {"connectionId": "preconfigured", "database": "catalog"}
+        self.mcp("db-stats", args, reason="identity")
+        self.set_state(run, Barrier="writable, live list shows insert-many and create-index")
+        self.validate_preflight(run)
+        self.mcp("db-stats", args)
+        for tool in ("insert-many", "update-many", "create-index", "drop-database", "atlas-create-db-user"):
+            with self.subTest(tool=tool):
+                self.mcp(tool, args | {"collection": "fixture"}, reason="excluded")
+        with (run / "STATE.md").open("a") as state:
+            state.write("\nBarrier: unavailable\n")
+        self.mcp("db-stats", args, reason="identity")
+
+    def test_write_tool_refused_until_final_validation_passes(self):
+        run = self.open_run()
+        self.target(run)
+        self.finish_preflight(run)
+        args = {"connectionId": "preconfigured", "database": "catalog", "collection": "fixture"}
+        self.mcp("create-index", args, reason="excluded")
+        with (run / "VALIDATION.md").open("a") as validation:
+            validation.write("\nFINAL at 2026-11-21T20:00:00Z\nValidation: passed\n")
+        self.mcp("create-index", args)
+
     def test_contract_project_root_survives_working_directory_changes(self):
         run = self.open_run()
         app = self.project / "app"

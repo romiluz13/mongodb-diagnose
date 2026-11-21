@@ -2,7 +2,7 @@
 
 **A read-only MongoDB diagnosis that a principal engineer would sign: every finding measured, cited or labelled as inference, then attacked before you see it.**
 
-![status: alpha](https://img.shields.io/badge/status-alpha-orange) ![license: MIT](https://img.shields.io/badge/license-MIT-blue) ![tests: 218 passing](https://img.shields.io/badge/tests-218%20passing-brightgreen)
+![status: alpha](https://img.shields.io/badge/status-alpha-orange) ![license: MIT](https://img.shields.io/badge/license-MIT-blue) ![tests: 220 passing](https://img.shields.io/badge/tests-220%20passing-brightgreen)
 
 Point it at your application folder and the MongoDB MCP server's connection. It maps how your code uses the database and reads the deployment through catalogue and telemetry calls. It then tries to disprove its own findings and hands you a report with change tickets. It never writes to the database.
 
@@ -46,7 +46,7 @@ The run took 17.5 minutes and 287 turns.
 
 ## Capability pillars
 
-- 🔒 **Read-only, with evidence.** Before any database work it needs one piece of evidence that writes are impossible: the server's read-only setting, read-only roles, or your confirmation. It calls only tools on an observation list. On Claude Code, the plugin's hook also refuses off-list calls before they run.
+- 🔒 **Read-only, whatever the connection allows.** It calls only tools on an observation list. On Claude Code, the plugin's hook also refuses every write tool and off-list call before it runs. Read-only mode and a read-only user are recommended, not required: without them the run records that writes were possible and goes on.
 - 🎯 **The target is confirmed, not assumed.** Before it reads your data, it confirms which deployment answered and compares it with the one you named. A mismatch holds the run until you reply with a closed phrase.
 - 🧾 **Evidence or nothing.** Every measured number in the report traces to a recorded call excerpt in the run folder. MongoDB behaviour is quoted from a page fetched in that session, never recalled.
 - 🔄 **Survives context loss.** The run folder is the memory. After compaction, a helper restores the open step and refuses to repeat any expensive call that may already have run.
@@ -66,7 +66,7 @@ claude plugin marketplace add romiluz13/mongodb-diagnose
 claude plugin install mongodb-diagnose@mongodb-diagnose
 ```
 
-Set `MDB_MCP_READ_ONLY=true` and your connection in the environment Claude Code starts from, then restart it. Run one of these from your application's folder:
+Set your connection, `MDB_MCP_CONNECTION_STRING`, in the environment Claude Code starts from. Then quit Claude Code completely and start it again from that terminal. `MDB_MCP_READ_ONLY=true` is optional. If something is missing, the run stops before reading anything and tells you what to fix. Run one of these from your application's folder:
 
 ```text
 /mongodb-diagnose:mongodb-diagnose Run a baseline review of the shop database for the API in this folder.
@@ -75,6 +75,8 @@ Set `MDB_MCP_READ_ONLY=true` and your connection in the environment Claude Code 
 ```text
 /mongodb-diagnose:mongodb-diagnose The order list for one customer got slow in the last hour. Find out why and what to change first.
 ```
+
+After the report you can reply `apply T-3` to have the agent make that ticket's database change through the MCP server, one ticket per reply.
 
 Expect questions before any diagnosis starts. It confirms the target by an exact phrase (`confirm <host>`), and it asks which logs and documents it may read, and how much it may spend.
 
@@ -102,7 +104,8 @@ flowchart LR
 Read these before relying on a run:
 
 - **Approvals are instructed, not captured.** The skill asks for your exact words before it lifts a hold or widens the run, but the agent passes those words along. Nothing yet proves that you typed them. For the same reason, an approval phrase can be reused for a later hold on the same host.
-- **The read-only rung is the agent's claim.** The agent reports which piece of read-only evidence it found. The hook does not check that claim.
+- **The read-only rung is the agent's claim.** The agent reports which piece of read-only evidence it found, or that writes were possible. The hook does not check that claim; it refuses write tools either way.
+- **Without the hook, read-only is a rule, not a guard.** On Codex and other agents nothing intercepts a write tool. Turn on the server's read-only mode there if you want a hard stop.
 - **The observed host is reported by the agent.** The identity check compares the host the agent read from the tool output. On Claude Code, the hook does not yet read that output itself.
 - **Only MongoDB's official server is gated.** After the server is pinned, another server's tools that share an official tool name are refused. A non-official server whose tool names differ is not checked.
 - **`remote-atlas-connect` is checked by label and count**, not by host.

@@ -57,3 +57,6 @@ HELP59-2	.team/tasks/59/help-1-ruling.md:25	## 2. Ledger rows for fences and hea
 HELP59-3	.team/tasks/59/help-1-ruling.md:33	## 3. Lock stamp and the pre-acceptance check
 HELP54-2	.team/tasks/54/help-1-ruling.md:5	- **Bootstrap names:** `list-knowledge-sources` and `list-connections`, and only these. They are the text's first two calls on the chosen server (`phase-0a-folder-and-barrier.md:32-34`, step 0.2; `phase-0b-gate-and-intake.md:7`, step 0.4), and neither makes a database call (`tools.md:11`, `:22`).
 Q4-61	.team/tasks/61/answers-1.md:27	The phrase `raise {field} to {total}`, checked by `matches_reply`, is added to the phrase table, with a test that a refusal is not accepted.
+W1	.team/tasks/66/ruling.md:5	## W1. Write access never stops the diagnosis
+W2	.team/tasks/66/ruling.md:14	## W2. Guided setup when preflight stops
+W3	.team/tasks/66/ruling.md:25	## W3. Apply one ticket after the report

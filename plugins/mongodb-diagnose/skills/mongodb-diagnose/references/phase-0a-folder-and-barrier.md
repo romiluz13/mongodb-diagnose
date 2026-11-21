@@ -1,6 +1,6 @@
 # Phase 0a. Folder, skills and first barrier check
 
-Finish 0.1–0.7 in order before diagnosis. When a preflight step fails, stop and give a preflight-only result with the record, the missing evidence and the remedy in `references/harnesses.md`. Preserve the run folder.
+Finish 0.1–0.7 in order before diagnosis. When a preflight step fails, stop and give a preflight-only result with the record, the missing evidence and the remedy in `references/harnesses.md`. Preserve the run folder. Write that result for the human as Setup problems in `references/harnesses.md` shows: what is ready, what is missing and the exact steps to fix it.
 
 ## 0.0 Run folder
 
@@ -39,7 +39,7 @@ Done when each live tool is classified and the selected server and knowledge sou
 
 Track the database and Atlas planes separately. Read the harness check in `references/harnesses.md` for rung 2, the server setting corroborated by the live list. Record where the setting was read and that it is not proven to be what the running server received. The live list must show no write tools. A bare read-only assertion or no output establishes no rung. Keep MCP configuration closed to file readers and preserve its contents off the transcript.
 
-Rung 2 on the server establishes the Atlas plane because read-only mode removes its create, update and delete tools. When it is unavailable, continue only to the bounded identity gate in `references/phase-0b-gate-and-intake.md` and test rungs 1 and 3 there.
+Rung 2 on the server establishes the Atlas plane because read-only mode removes its create, update and delete tools. When it is unavailable, continue only to the bounded identity gate in `references/phase-0b-gate-and-intake.md` and test rungs 1 and 3 there. Write tools in the live list, or a user that can write, never stop the run. When no rung passes by the end of 0.5, append `Barrier: writable` with what showed it and go on. Every write tool stays uncalled, as `references/tools.md` lists, and the report's preflight record says writes were possible and none was made. Never hold the run to make the connection read-only.
 
 Done when rung 2 is recorded with its provenance and live-list check or marked unavailable. Open the 0b reference with its own Phase 0 key.
 

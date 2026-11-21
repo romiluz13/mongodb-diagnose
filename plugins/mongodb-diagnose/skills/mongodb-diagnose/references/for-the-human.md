@@ -5,8 +5,8 @@ Invoke mongodb-diagnose explicitly in your application's repository. The agent m
 ## Prepare the session
 
 1. Set up MongoDB agent skills and its MCP server. Use `references/harnesses.md` for your harness.
-2. Set `MDB_MCP_READ_ONLY=true` or `--readOnly` for the server and restart it.
-3. Configure a dedicated read-only connection before the session. The usual roles are clusterMonitor and read on each in-scope database. See `references/access.md` for narrower choices. On a self-managed deployment create the user in admin and add authSource=admin when the URI names another database. See `https://www.mongodb.com/docs/manual/reference/connection-string-options/`. Create an Atlas user in Atlas.
+2. Optional: set `MDB_MCP_READ_ONLY=true` or `--readOnly` for the server and restart it. The diagnosis calls no write tool either way.
+3. Set the server's connection, `MDB_MCP_CONNECTION_STRING`, in the environment the harness starts from, then quit the harness completely and start it again from the application folder. A dedicated read-only user is the safest choice, not a requirement. The usual roles are clusterMonitor and read on each in-scope database. See `references/access.md` for narrower choices. On a self-managed deployment create the user in admin and add authSource=admin when the URI names another database. See `https://www.mongodb.com/docs/manual/reference/connection-string-options/`. Create an Atlas user in Atlas.
 4. Supply Python 3.9 or later and curl for the helper. The manual path uses equivalent records where tools and permissions permit.
 
 For self-managed setup, the administrator's mongosh form from the baseline is:
@@ -27,4 +27,4 @@ The source at scripts/diag.py opens steps, stores official pages and citation ro
 
 ## Data and costs
 
-Keep the server read-only. Through the harness and its provider, reads and application source can appear in the session transcript. The default covers statistics, shapes and field names and up to ten bounded counts, with separate permission for document values and probes. A local run can list local Atlas containers. The agent sends generic knowledge queries, keeps environment files closed, and records a connection string only by location. It consults application code only in folders you confirmed.
+Read-only mode is optional: the agent calls no write tool. Through the harness and its provider, reads and application source can appear in the session transcript. The default covers statistics, shapes and field names and up to ten bounded counts, with separate permission for document values and probes. A local run can list local Atlas containers. The agent sends generic knowledge queries, keeps environment files closed, and records a connection string only by location. It consults application code only in folders you confirmed.

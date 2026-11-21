@@ -277,7 +277,7 @@ def barrier_lines(state):
 
 
 def passing_barrier(line):
-    return re.fullmatch(r"Barrier:[ \t]+(?i:rung) [1-3](?:[ ,\t].*)?", line) is not None
+    return re.fullmatch(r"Barrier:[ \t]+(?i:rung [1-3]|writable)(?:[ ,\t].*)?", line) is not None
 
 def plain(text):
     """Text as compared: tags, entities, Markdown emphasis and link targets removed, whitespace collapsed."""

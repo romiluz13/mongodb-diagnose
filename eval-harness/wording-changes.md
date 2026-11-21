@@ -400,3 +400,34 @@ For a budget increase, ask the human to reply `raise {field} to {total}`. Record
 For a budget increase, ask the human to reply `raise {field} to {total}`, with field minutes, counts, explains or probes. Quote the reply verbatim in `AUTHORIZATION: budget {field} {total} "{words}"`.
 ```
 
+
+## Task 66: write access never blocks; guided setup
+
+[W1 and W2](../../.team/tasks/66/ruling.md) replace "a failure stops the diagnosis" with a `Barrier: writable` record that lets the run continue, keep every write tool excluded, stop asking for rung 3 evidence, and make read-only mode optional in the human's setup. W2 adds the Setup problems table and the plain-words preflight-only result.
+
+```authorized-clause-text references/for-the-human.md:8
+2. Optional:
+The diagnosis calls no write tool either way.
+```
+
+```authorized-clause-text references/for-the-human.md:9
+3. Set the server's connection, `MDB_MCP_CONNECTION_STRING`, in the environment the harness starts from, then quit the harness completely and start it again from the application folder.
+```
+
+```authorized-clause-text references/harnesses.md:3
+Read-only mode is optional: without it the run records `Barrier: writable` and continues.
+```
+
+```authorized-clause-text references/phase-0a-folder-and-barrier.md:3
+Write that result for the human as Setup problems in `references/harnesses.md` shows: what is ready, what is missing and the exact steps to fix it.
+```
+
+```authorized-clause-text references/phase-0a-folder-and-barrier.md:42
+Write tools in the live list, or a user that can write, never stop the run. When no rung passes by the end of 0.5, append `Barrier: writable` with what showed it and go on. Every write tool stays uncalled, as `references/tools.md` lists, and the report's preflight record says writes were possible and none was made. Never hold the run to make the connection read-only.
+```
+
+[W3](../../.team/tasks/66/ruling.md) lets the human have one ticket's database change applied after FINAL passes, one `apply T-{n}` reply per change. R2 and the Role keep the session read-only until delivery.
+
+```authorized-clause-text references/phase-6-report.md:77
+After FINAL passes, the human may have you apply one ticket's database change in this session. Show its Exact change, Risk and Rollback, and ask the human to reply `apply T-{n}`. With that reply, make only that change, once, through the MCP write tool on the confirmed connection. A change no listed tool can make stays the operator's command. Then rerun the ticket's Evidence to rerun call and report both results. Each further change needs its own reply.
+```

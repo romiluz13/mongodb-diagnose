@@ -1,6 +1,6 @@
 # Harness setup and barrier checks
 
-Read for the 0.3 server-setting check, for human setup and update remedies, and when resuming without a native hook. Setup and update commands are human actions.
+Read for the 0.3 server-setting check, for human setup and update remedies, and when resuming without a native hook. Setup and update commands are human actions. Read-only mode is optional: without it the run records `Barrier: writable` and continues.
 
 | Harness | Install | See and load the skills | Make the server read-only | Rung 2 check | Update (the human's step) |
 |---|---|---|---|---|---|
@@ -58,3 +58,20 @@ Read-only and install docs: `https://www.mongodb.com/docs/mcp-server/`, `https:/
 ## Recovery limits
 
 Claude Code's plugin can gate tool calls in its own bound runs once installed and verified. A plain skill run follows R8 and the helper gate. Without the guarded plugin, the helper cannot intercept MCP. The opt-in Codex adapter is for compaction context. Cursor observes compaction and follows instructed recovery. Record the actual recovery mechanism with the evidence. A form-3-only deployment needs fresh human confirmation at each boundary.
+
+## Setup problems
+
+When preflight stops, tell the human in plain words, without rung names or record ids. Open with one line: the diagnosis has not started, and why. Then list what is ready, what is missing, and numbered steps for the human, ending with the exact line that starts the run again. Ask at most one question, such as which cluster to diagnose.
+
+| What the agent sees | Likely cause | What the human does |
+|---|---|---|
+| No MongoDB tools in the live list | The MongoDB plugin is missing, or the session started before it was installed | Install it from the table above, quit the harness completely and start it again |
+| No connection from `list-connections`, or `The configured connection string is not valid` | The server received no connection string, or a placeholder | Set `MDB_MCP_CONNECTION_STRING` in the environment the harness starts from, such as a shell profile, or a project `.envrc` followed by `direnv allow`. Quit the harness completely and start it from that terminal in the application folder |
+| Authentication failed | Wrong user, password or `authSource` | Check the user in Atlas under Database Access, or add `authSource=admin` for a self-managed user created in admin |
+| Server selection timed out | The cluster is paused, the host is wrong, or this machine's address is not on the Atlas access list | Resume the cluster, check the host, or add the address under Network Access |
+| A host the human did not name answers | The environment points at another cluster | Ask which cluster to diagnose, then follow the identity hold in Phase 0b |
+| `python3` missing | The helper needs Python | Install Python 3, or continue on the manual path |
+| Write tools listed, or a user that can write | Read-only mode is off | Nothing: the run continues and calls no write tool |
+| Some telemetry refused as not authorized | The user lacks `clusterMonitor` | Optional: grant it for fuller coverage. The run marks those areas not assessed |
+
+Never ask for the connection string, and never read or print it or a file that holds it.
