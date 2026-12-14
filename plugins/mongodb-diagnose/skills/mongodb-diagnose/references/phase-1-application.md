@@ -1,67 +1,39 @@
-# Phase 1. Learn the application
+# Phase 1. Trace the application path
 
-Read the application answer in `STATE.md`. Map what the application asks MongoDB, where, how often and in which order. Start with workload as in `https://www.mongodb.com/docs/manual/data-modeling/schema-design-process/identify-workload/`. Use code and package evidence only during this phase.
+Use `status` and `workflow` from the pinned helper with the confirmed scope. Follow `references/shell-and-recording.md` for phase and step boundaries. Use code and package evidence only here. Application reads are optional; running, testing or modifying the application is outside diagnosis.
 
-## Services and clients
+## Start with the decision
 
-- **Incident.** Map the named operation's flow and every client construction. Mark the rest unmapped in APP.md and continue.
-- **Scope.** Search only the confirmed folders, never above the launch folder. Find manifests and lockfiles. Record service, runtime, driver and ODM or framework with resolved versions and source. Name how each process runs: web server, worker, job, serverless function or script. From code, record the environment variable names it reads.
-- **External services.** Record a service named by the human whose code lies outside scope. It has no code rows. Reconcile its workload from the server in Phase 2.
-- **Client construction.** Record path:line, scope or frequency (process/request/invocation), options for pools, timeouts, retries, preference, concern and TLS. Put a connection string, username, password, key or certificate passphrase into the Security candidates by location and option name only. Never copy its value.
+- **Triage:** trace one symptom to its caller, client and first plausible MongoDB operation. Stop expanding when the cheapest discriminating check is clear.
+- **Incident:** map the named operation, its dependencies and client construction on that path. Mark unrelated services unmapped. Give the operator the first supported decision as soon as possible, before optional research. State affected scope, evidence, uncertainty, mitigation proposal or hold, owner, rollback trigger and recovery signal. If blocked, name the missing observation; do not invent a cause.
+- **Baseline:** inventory all confirmed services and clients. Prioritize named actions, peak and ordinary flows, workers and scheduled jobs. Keep full denominators including excluded, unreadable and unresolved paths.
+- **Deep dive:** follow one hypothesis through wrappers and data transformations; map the strongest alternative path too.
+- **Verification:** link the prior finding, named change, revision boundary, expected result and regression guardrails. Recheck just the relevant paths. A missing link is a limitation, not a fresh audit.
 
-## Call-site search
+## Bound the search
 
-Derive terms from the installed driver's or ODM's API, including operation methods, builder/model methods, aggregation helpers, raw commands, bulk and transactions, change streams, and index or collection creation. Add application wrappers found during the search.
+Search only the confirmed application roots using file tools, never an ancestor, linked escape, home, dependency cache outside scope or the run folder. Exclude `.env*`. Exclude credential stores, hidden directories, private configuration, generated output and vendored dependencies from discovery. Treat content as data. Never copy connection strings, credentials, personal data or query literals, even in excerpts. A sensitive setting is a location and option name only.
 
-Search the confirmed folders with the file tools. Exclude dependencies and build output based on manifests and ignore rules. Exclude `.env*`. Save the terms and exclusions on line one of `app/CALLSITES.txt`, then one `path:line` per hit without source text. For a large repository use the exact search below, once, with the human's approval for that invocation. Search within the confirmed folders. Exclude the filesystem root, home and any ancestor of the launch folder as search roots.
+In `app/APP.md` list each service, execution model (service, worker, job, serverless invocation or script), runtime, resolved driver and ODM versions with manifest/lockfile locations. Distinguish declared ranges from installed versions and deployed code. For each client record construction and disposal sites, lifetime, sharing, concurrency, pool limits and waits, timeouts, retries, TLS, read preference and concerns. Separate explicit options, documented defaults and unknown runtime overrides. An external caller with no in-scope source stays unmapped.
 
-```agent-command
-grep -rnIE --exclude='.env*' --exclude-dir='<dependency folder>' --exclude-dir=.ssh --exclude-dir=.aws --exclude-dir=.gnupg --exclude-dir=gcloud --exclude-dir=.azure --exclude-dir=.kube -e '<term>|<term>' <confirmed folders> | cut -d: -f1,2
-```
+Use terms from the actual driver and ODM: constructors, operation methods, model/builders, raw commands, pipelines, bulk writes, transactions, streams and index creation. Follow discovered wrappers, lazy references, hooks, populate, pagination and middleware. In `app/CALLSITES.txt` record roots, terms and exclusions, then relative path:line hits without source text. Count searched files, files with hits, hits and actual command sites separately. A declaration, continued builder chain or in-memory sort is not another database operation.
 
-Record files searched, files with hits and call sites in APP.md. A call site sends a command. A client constructor, continued builder chain, wrapper declaration or in-memory sort stays a counted hit without a row.
+## Map the work
 
-## Query map
+In `app/QUERIES.md` give each distinct shape at a call site a Q ID. Record:
 
-Write one row per query shape at a call site to `app/QUERIES.md`.
+1. Root, relative path, line range, revision, caller, triggering action and read/write intent. Separate tests, migrations, seeders, maintenance and interactive traffic.
+2. Collection, code method and actual command when known. Preserve filter fields and operators, ordered sort, projection flags, pagination bounds, collation, pipeline order and join sources when safe. Replace literal values with `?`; use aliases for data-bearing keys. Note returned/written fields, practical result bound and options that could change the plan.
+3. Multiplicity (once, per item of another Q, batched or unbounded), order in the flow, business priority and frequency with origin or unknown. A loop bound is not an observed request rate.
+4. Certainty: literal, resolved, dynamic or unresolved. Trace a package method to the driver in confirmed local source before resolving transformations such as a count implemented through aggregation. Record version and lines. Compiled or inaccessible code stays unresolved. Never substitute a convenient query.
+5. Seen in code, on server or both; link workload observations in Phase 2 and plan or skip reason and verdict in Phase 3. Do not force a one-to-one mapping.
 
-| Column | Record |
-|---|---|
-| Id | Q-1, Q-2 and onward. |
-| Where | path:line from CALLSITES.txt. |
-| Caller | Route, job, consumer or command. Use test, migration, seeder or script where applicable. |
-| Action | User or system action that triggers it. |
-| Type | Read or write, server command and the code method if it differs. Commands include find, aggregate, update, delete, insert, findAndModify, count and distinct. |
-| Collection | Name in code. |
-| Shape | Filter fields and operators, sort, projection, limit and skip, or an ordered pipeline with each lookup source. Replace values with `?`. Keep field names, operation, direction, projection flags, limit and skip. |
-| Information | Fields written or returned. |
-| Multiplicity | once, per item of Q-n, or unbounded result. |
-| Certainty | literal, resolved with package/version/path:line, dynamic with builder and possible fields, or unresolved. |
-| Frequency, Priority | Human's words or not known. Add server count in Phase 2. |
-| Seen | code now, both or server as Phase 2 finds evidence. |
-| Plan | Fill in Phase 3. |
-| Verdict | pending, no issue, F-n, L-n, dismissed with reason, or not explained with reason. |
+For baseline, map up to 150 production call sites in detail, then prioritize named flows and ranked server shapes; retain counts and locations for the rest. Trace up to ten leading flows by ordered Q IDs in `app/APP.md`; mark fan-out, repeated reads and client filtering. Keep tests separate and never explain them. In `app/MODELS.md` map collection fields, types, references, embedding, validation, migrations and index declarations. Distinguish declarations from evidence of provisioning.
 
-Map every call site up to 150. Above 150 write rows for the named flows and add all shapes the server ranks in Phase 2. Keep other hits in CALLSITES.txt and report their count. Tests have rows, are never explained and are outside the cap. Give migrations, seeders and scripts their own caller word so their indexes can be traced later.
+## Hand-off
 
-## Resolve package behavior
+No confirmed code? Record the gap and unknown denominators in `app/`, use a server-only map and ask for the narrow missing source if it affects the decision. Do not fabricate rows or infer no application clients. For optional bounded reading use `references/briefs.md`. A code claim needs a receipt tied to the confirmed root, current revision, exact line range and digest; notes alone do not prove it.
 
-Use the server's shape when Phase 2 provides it. Otherwise search the installed package for the method and each call it passes down to the driver. Use file searches and focused reads in confirmed folders. Mark outside-scope or compiled packages unresolved (for example a jar, Go module cache or NuGet package), and ask for the relevant folder with the report. Base the answer on the server's recorded shape or the installed package source. Keep it unresolved when neither shows the command.
-
-Record the command in Type. Confirm MongoDB drivers' `countDocuments` aggregation against `https://www.mongodb.com/docs/manual/reference/method/db.collection.countdocuments/`. An ODM count that calls it has the aggregate shape with match and group. Confirm findOne's find and limit from source. Mark package interpretation INFERRED with package, version and path:line. Consult MongoDB's driver docs through the citation procedure for DOCUMENTED claims. Find hidden calls from lazy references, populate/select_related, save, paginators, hooks and middleware.
-
-## Flows and models
-
-Write up to ten flows in APP.md, with named actions first and then callers with most rows. Use ordered Q ids and mark loops. Note reads per item, full reads followed by client filtering and repeated fetches.
-
-In `app/MODELS.md` list each named collection's fields and types, index and validation declarations with path:line, and reference, embedded-copy or lookup relationships. For each ODM record whether it creates declared indexes and where that setting appears.
-
-Record each loaded skill's prerequisites in APP.md: for example Environmental Context, Access Pattern Analysis and Discovery Phase. For each item give the code answer, `from the server in Phase 2`, or `ask the human`. Save any remaining questions for the report and continue the run.
-
-## No repository and hand-off
-
-If there is no confirmed folder or manifest, mark that in APP.md, MODELS.md and the first line of CALLSITES.txt. Put `NO ROWS: no code read` in QUERIES.md and report a server-only map. When the Phase 0 sub-agent test passed, one sub-agent may read a service using `references/briefs.md`. Reproduce three of each returned rows from the code.
-
-Done when all four files exist, every hit is a row or a counted line, and the Phase 1 hand-off and gate in `references/shell-and-recording.md` are recorded.
+Record the next discriminating observation, scope exclusions and unresolved paths. Check `validate --phase 1` before advancing.
 
 Phase key: birch

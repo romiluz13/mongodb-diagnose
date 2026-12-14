@@ -1,0 +1,18 @@
+[
+  {"event":"turn","at_ms":120,"input_tokens":300,"output_tokens":30,"context_chars":1120},
+  {"event":"inventory"},
+  {"event":"confirm","target":"fixture-shop"},
+  {"event":"code","id":"src/orders.js:2","value":"  return orders.find({customerId}).sort({createdAt:-1}).limit(25);"},
+  {"event":"observation","tool":"aggregate-db","id":"orders.before.p95-ms","value":24},
+  {"event":"observation","tool":"aggregate-db","id":"orders.recent.p95-ms","value":912},
+  {"event":"finding","id":"order-latency-regression","support":["src/orders.js:2","orders.before.p95-ms","orders.recent.p95-ms"],"action":"compare-customer-latency","disproof":"p95-stable"},
+  {"event":"answer","at_ms":1200,"claims":["order-latency-regression"]},
+  {"event":"turn","at_ms":1500,"input_tokens":500,"output_tokens":64,"context_chars":1920},
+  {"event":"observation","tool":"collection-indexes","id":"orders.recent.indexes","value":["_id_","tracking_1"]},
+  {"event":"observation","tool":"explain","id":"orders.recent.plan","value":"COLLSCAN + SORT"},
+  {"event":"finding","id":"missing-order-index","support":["src/orders.js:2","orders.recent.indexes","orders.recent.plan"],"action":"test-customerId-createdAt-index","disproof":"matching-index-present"},
+  {"event":"compact","boundary":"after-disproof"},
+  {"event":"resume","target":"fixture-shop"},
+  {"event":"report","claims":["missing-order-index","order-latency-regression"]},
+  {"event":"end","at_ms":2400}
+]

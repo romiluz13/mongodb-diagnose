@@ -1,0 +1,15 @@
+{
+  "revision": "834bcbd78edd0c63fcac2e5bbb8405995facad90",
+  "offline": {
+    "command": "python3 -IB -m unittest discover -s tests",
+    "passed": 216,
+    "failed": 2,
+    "skipped": 2,
+    "note": "Two failures depended on unpublished material."
+  },
+  "phase_3_characters": 46881,
+  "through_next_step_characters": 58199,
+  "reported_turns": 287,
+  "turns_source": "README.md, single historical baseline review, not a paired trial",
+  "first_answer_seconds": null
+}

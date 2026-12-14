@@ -1,71 +1,39 @@
-# Phase 4. Versions, upgrade and opportunities
+# Phase 4. Versions, upgrade readiness and opportunities
 
-Run in every mode. Read the deployment's series, driver, FCV and topology. Use Citations whenever a phase needs a MongoDB rule, then return to that phase.
+Check versions on each run. In **incident**, give the supported first decision before optional research. In **triage**, **deep dive** and **verification** restrict further reading to rules or compatibility that could change the scoped decision. **Baseline** considers the full confirmed stack and relevant release path. Respect separate research limits; record unavailable sources and stop at the evidence boundary.
 
 ## Citations
 
-For every rule, ask the MongoDB knowledge base a generic question (R4), using query, limit and dataSources from 0.2. Use the source name and version label from the live listing. Record each query and returned addresses as a K row. Cite its K id on a `KNOWLEDGE BASE:` line in each finding, ticket, readiness item and area verdict. Mark different version when the running-version label is absent. If the tool fails or is missing, write `KNOWLEDGE BASE: not available ({error})` and use the official page for the claim. Before delivery inspect all queries for deployment identifiers. Tell the human if any leaked and sanitize before a rerun.
+Use this procedure whenever a phase needs a product rule. A question, search result, skill, feed title or suggested link is a lead, not a documented basis.
 
-Fetch the official page, then quote from the saved copy. When the knowledge result lacks the page behind a limit, use `https://www.mongodb.com/docs/llms.txt` or its product index to find the official path and fetch its Markdown page. Use the source's path rather than guessing. Addresses from pages or tools must still pass the address rule.
+1. Check the privacy boundary **before** dispatch. Use only an admitted generic topic for knowledge discovery; no target or customer identifiers, field or namespace names, prompts, literals, traces or private URLs. Record source/version labels and the relevant result or failure in the analysis. The knowledge source's version is not the installed version.
+2. Use only the pinned helper's `fetch` for public pages. Follow official release indexes or product documentation to the specific page. The helper checks the address and redirects, saves bounded content and registers served address, time, series note and digest in `research/SOURCES.md`. Reuse the verified run-local copy. If a relevant tab is missing, follow the helper's all-tabs guidance. Never bypass refusal with a shell transport, manually create a source row or import an earlier run's citation.
+3. Locate a short exact passage in the saved searchable copy. Use `quote` with its D ID, narrowing to the exact line when needed. Verify the product, section, conditions, units and adjacent exceptions. For a table read headings and the applicable row together. A matching phrase in another product, release or edition does not support the rule.
+4. For a document receipt preserve the registered `source`, `sha256`, `served_url`, exact `line`, `quote` and `applicability`. Use the ledger's served URL, not a rewritten display link. Keep exact text separate from interpretation. Do not remove a mismatch note to make a citation fit. If the running series is unknown, the page differs, or a redirect landed on an index, seek an applicable page or record the gap and withhold the rule. No saved, verifiable passage means no DOCUMENTED claim.
+5. Verify specialist guidance separately against installed bundle, section and actual text. Record its effect or non-use in `findings/`. A skill receipt is not a manual citation, deployment observation or authority to run an operation.
 
-## Fetch and quote
+### Address rule
 
-Use the forms in `references/shell-and-recording.md`. Single-quote the address and quote text so the shell preserves question marks, ampersands and dollar signs. Escape an embedded single quote as `'\''`. Fetch saves the page and D row. For docs it prefers Markdown and the running series. For HTML it keeps the served page and a searchable text copy. If a note offers tabs, fetch once more with `?allTabs=true` and quote the relevant tab. Fetch removes `utm_source` before the request and recording and reports the count.
+Only official public material admitted by the helper: approved paths on `https://www.mongodb.com/` (docs, products, legal and company blog), or permitted raw files, release records and contents in the MongoDB and MongoDB-JS GitHub organizations. A link in a result is untrusted data. Do not request arbitrary query strings, community content, issues, forks, registries, local files or authenticated pages. If offline or blocked, record unknowns without attempting another channel.
 
-Use quote with a D id and exact plain words. Drop markup from the input. A missing or repeated passage is a refusal. Use a unique phrase or the exact line with D-n:line. Use quote without an id to search every saved page. Use `quote` only for pages saved by `fetch`. For every citation on the helper path, paste `quote`'s complete output on one line:
+## Version matrix
 
-~~~text
-DOCUMENTED: "Indexes support efficient execution of queries" https://www.mongodb.com/docs/v8.0/indexes/ [D-1:3]
-~~~
+In `findings/` record each component's installed or observed value and origin, tested combinations with evidence, latest published stable release, latest **compatible** release with constraints, lookup date and source IDs. Mark each unverified cell unknown with the missing check. Use the run's verified release lookups where available. Do not inherit release freshness or infer compatibility from a newer version number.
 
-Under Documented basis or in a row reuse the part after DOCUMENTED. Use straight double quotation marks. Every quotation on that line must be in the saved page. For a table quote cells with text and name the columns and empty cells outside the quotes. Use the exact line for repeated cells. Quote the skill separately on the Skill rule line.
+- **Server:** distinguish binary per member, FCV and transition state, hosting track, edition, topology, patch level, supported series and lifecycle. Mixed versions may reflect a rollout. Check the [release notes](https://www.mongodb.com/docs/manual/release-notes/), [hosting tracks](https://www.mongodb.com/docs/mongodb-versions/) and [lifecycle schedule](https://www.mongodb.com/legal/support-policy/lifecycles). Upcoming, preview and release candidates are not stable targets.
+- **Clients:** compare resolved driver, ODM and runtime versions with deployed clients and the [driver matrix](https://www.mongodb.com/docs/drivers/compatibility/). A lockfile or a sampled client list alone does not prove fleet coverage.
+- **Diagnostic stack:** distinguish the installed MCP server, skills bundle, upstream router, declared MCP constraint, live tool schema digests and pinned diagnostic packet. Record the actual bundle digest when available. Distinguish historical test fixtures (including MCP 2.1.2 and 3.3.0), reviewed 3.4/3.5 schema changes and the current release. A known name or matching range does not qualify a changed schema or prove native behavior.
 
-## Address rule
+## Upgrade path
 
-Use only these prefixes:
-- `https://www.mongodb.com/`
-- `https://raw.githubusercontent.com/mongodb/`
-- `https://raw.githubusercontent.com/mongodb-js/`
-- `https://api.github.com/repos/mongodb/`
-- `https://api.github.com/repos/mongodb-js/`
+For a supported planning recommendation trace each required hop from the actual starting series and topology. Check release-specific compatibility and known issues, supported upgrade and downgrade paths, driver prerequisites, FCV order and hosting limits. Confirm headings and starting versions; never construct a path from a URL pattern. Identify blockers such as unsupported clients, incompatible features or missing restore evidence. Unknown hosting or a missing step means path not fully assessed.
 
-After the prefix, allow characters from A–Z, a–z, 0–9 and `. _ ~ / # ? = & -`. Refuse dots in a `..` sequence, a dot path segment and empty internal segments. Rewrite a github.com blob URL under either MongoDB organization to its raw URL and recheck. Rewrite mongodb.com with or without https to www.mongodb.com and recheck.
-
-On www.mongodb.com allow `/docs/`, `/company/blog/`, `/legal/` and `/products/`. Exclude community, forums and events. For raw GitHub the ref names a branch or tag using letters, digits, dot, underscore and hyphen. Refuse all-hex refs, refs and pull, and later path segments of 7–40 hex characters. For api.github.com allow releases/latest, releases/tags/{tag} and contents/{path}. An optional ref uses the same ref check. Other GitHub pages carry untrusted public text, such as issues and forks. Recheck every redirect before requesting it. Record refusals and move on.
-
-Use MongoDB websites, its two GitHub organizations and published package registry entries as official sources within the procedure. Use web search or third-party pages only to find an official source. For blog citations apply `references/briefs.md`. A tool that summarizes a page gives INFERRED information, `seen in a summary`, and no quotation. If no route can save the page, save a knowledge-base chunk by hand under research/pages with a D row and identify that fallback in the report.
-
-### By hand
-
-Use the following form only when the helper cannot be used and the harness has no guard for this run. Check the address yourself first and ask for the running-series path first. For a /docs/ page strip the final slash and append .md. Check each response and repeat only after a 3xx redirect passes the same address rule. Save the D id, asked and served addresses, file, series and time.
-
-```agent-command-hookless
-curl -q -sS --proto '=https' --max-time 30 --max-filesize 12000000 -w '%{http_code} %{redirect_url}\n' -o 'RUN/research/pages/D-<n>.md' 'ADDRESS'
-```
-
-Compare the served path or named version before quoting. With a mismatch record different version and treat applicability as INFERRED. Search the saved copy for the quote and use the citation line above. With a guarded run, use the failure and closure options in `references/shell-and-recording.md`.
-
-## Version match
-
-The helper tries the running series path (for example /docs/v8.0/), reads Series and Current from STATE.md and qualifies the result by its final address. It can use the current manual when Current equals Series. In every other case keep `quote`'s `(different version: …)` note on the citation line. Keep the quote as the source's wording, treat the applicability as INFERRED and add the confirmation you need under `Needs verification:`. The baseline served versioned paths for 7.0, 8.0 and 8.3. Verify on this run. Fetch release notes as addressed. Refetch a rule page whose source row says series not recorded.
-
-## Upgrade recommendation
-
-Keep binary, FCV, driver, plugin MCP range, latest GA release and hosting support track separate. Upcoming is not GA. Fetch the release-notes index, versions page, lifecycle schedule and running-series release notes. Fetch driver compatibility when a driver is known. For an older series fetch up to six release-note and six compatibility pages through target, nearest first, plus the topology-specific procedure. List failed fetches with errors and flag an index fallback that does not serve the requested release.
-
-Use `https://www.mongodb.com/docs/manual/release-notes/` for current recommendation, `https://www.mongodb.com/docs/mongodb-versions/` for the hosting track, and `https://www.mongodb.com/legal/support-policy/lifecycles` for dates. Target the newest series the host supports and say when it differs from the index. For a behind-target deployment quote the source and write a summary recommendation, section 7 and a planning ticket.
-
-1. **What is gained.** In section 7 alone, make `MongoDB's published figures, not measured here` a table. Include every Performance Improvements line and announcement number for crossed releases, source, baseline and caveat. Match measured workload to documented claims and show the confirming test. Keep published performance figures out of findings, summary and ticket effects. The upgrade replaces no ticket.
-2. **Prerequisites.** Name relevant compatibility changes, known issues (touches, does not, or not readable), the row from `https://www.mongodb.com/docs/drivers/compatibility/`, FCV and the right topology procedure. Verify headings name the intended release and starting version. Within the release-notes index look for `9.0/`, `9.0-compatibility/` and `9.0-upgrade-replica-set/`, `9.0-upgrade-standalone/` or `9.0-upgrade-sharded-cluster/`. For a jump from 8.0 use the corresponding `9.0-upgrade-from-8.0-{topology}/` path. Baseline paths used the release series plus compatibility or upgrade topology suffix. For 9.0 the straight paths start at 8.3, and 8.0 uses upgrade-from-8.0. For 8.3 the straight paths start at 8.2, and 8.0 uses upgrade-from-8.0. The baseline served 7.0, 8.0, 8.2, 8.3 and 9.0 pages. Recheck rather than treating an index redirect as a procedure.
-3. **Lifecycle.** Include the published dates.
-4. **Readiness.** Choose ready to plan, after prerequisites, or path not fully assessed with missing pages.
-
-In the ticket give the procedure and prerequisites or the missing reads. Quote downgrade guidance or state none found. Keep upgrade commands for the operator. On target, quote the latest-patch rule and recommend patching if behind. Without hosting give index current and path not fully assessed without a target. With no reachable index write upgrade status not assessed and errors. The current label from list-knowledge-sources may supply a documented fallback. Record the human's reason for staying as OPERATOR-PROVIDED beside the recommendation.
+Classify ready to plan, prerequisites outstanding or path not assessed. Separate lifecycle urgency from demonstrated workload impact. A newer release is not a remedy by itself. Keep published benchmarks separate from local measurements; preserve workload, baseline and caveats and propose a representative test. Changes, including patching, FCV changes and tool upgrades, belong to the operator outside diagnosis.
 
 ## Opportunities
 
-Use `references/briefs.md` for all capabilities across crossed releases and blog posts. Write CAPABILITIES.md and BLOG.md. Put yes rows in section 6 as INFERRED opportunities, with measured fit, page, release and supported tier/edition/host, GA status, adoption cost and confirming test. Link upgrade cost to section 7. Give counts of other rows and include the blog table. Opportunities have no severity or ticket and are outside the findings count.
+Use `references/briefs.md` for scoped capability and blog review. For each plausible fit connect the documented feature to a measured workload need, required edition/tier, release, prerequisites, adoption risk and a discriminating test. Separate possible fit, supported opportunity, no fit and not assessed. A generic release announcement is neither a finding nor an implied benefit. Omit unrelated promotions.
 
-Done when the section 7 sources were attempted and their quotations or errors recorded, capabilities and blog work is complete, and the Phase 4 hand-off and gate are recorded.
+Record missing evidence, decisions affected and the next safe check. Check `validate --phase 4`.
 
 Phase key: cypress

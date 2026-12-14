@@ -1,65 +1,46 @@
 {
   "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [
+        { "type": "command", "onFailure": "block", "command": "python3",
+          "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"] }
+      ] }
+    ],
     "PreToolUse": [
-      {
-        "matcher": "^(Bash|Edit|Write|NotebookEdit|mcp__.+)$",
-        "hooks": [
-          {
-            "type": "command",
-            "onFailure": "block",
-            "command": "python3",
-            "args": [
-              "-I",
-              "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"
-            ]
-          }
-        ]
-      }
+      { "matcher": ".*", "hooks": [
+        { "type": "command", "onFailure": "block", "command": "python3",
+          "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"] }
+      ] }
     ],
     "PostToolUse": [
-      {
-        "matcher": "^Bash$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3",
-            "args": [
-              "-I",
-              "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"
-            ]
-          }
-        ]
-      }
+      { "matcher": "^(Bash|mcp__.+)$", "hooks": [
+        { "type": "command", "command": "python3",
+          "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"] }
+      ] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "^mcp__.+$", "hooks": [
+        { "type": "command", "command": "python3",
+          "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"] }
+      ] }
+    ],
+    "PermissionDenied": [
+      { "matcher": "^mcp__.+$", "hooks": [
+        { "type": "command", "command": "python3",
+          "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"] }
+      ] }
     ],
     "PreCompact": [
-      {
-        "matcher": "^(auto|manual)$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3",
-            "args": [
-              "-I",
-              "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"
-            ]
-          }
-        ]
-      }
+      { "matcher": "^(auto|manual)$", "hooks": [
+        { "type": "command", "onFailure": "block", "command": "python3",
+          "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"] }
+      ] }
     ],
     "SessionStart": [
-      {
-        "matcher": "^(startup|resume|compact)$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3",
-            "args": [
-              "-I",
-              "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"
-            ]
-          }
-        ]
-      }
+      { "matcher": "^(resume|clear|compact)$", "hooks": [
+        { "type": "command", "command": "python3",
+          "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/skills/mongodb-diagnose/scripts/hook.py"] }
+      ] }
     ]
   }
 }

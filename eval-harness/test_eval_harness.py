@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import runpy
 import selectors
+import shutil
 import socket
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 
 HARNESS = Path(__file__).resolve().parent
+sys.path.insert(0, str(HARNESS))
 
 
 class ProxyCLI(unittest.TestCase):
@@ -71,9 +73,11 @@ class ProxyConnect(unittest.IsolatedAsyncioTestCase):
 
 
 class RunnerCLI(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "macOS sandbox controls")
+    @unittest.skipUnless(sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").is_file()
+                         and all(shutil.which(name) for name in ("node", "npx", "claude", "curl")),
+                         "optional legacy macOS sandbox prerequisites absent")
     def test_sandbox_refuses_outside_files_and_application_launch(self):
-        runner = runpy.run_path(str(HARNESS / "run.py"))
+        runner = runpy.run_path(str(HARNESS / "sandbox_controls.py"))
         with tempfile.TemporaryDirectory(dir=HARNESS) as scratch:
             root = Path(scratch) / "run"
             root.mkdir()
@@ -83,7 +87,7 @@ class RunnerCLI(unittest.TestCase):
             })
 
     def test_plan_keeps_live_inputs_held(self):
-        result = subprocess.run([sys.executable, "-I", str(HARNESS / "run.py"), "--plan"],
+        result = subprocess.run([sys.executable, "-IB", str(HARNESS / "run.py"), "--plan"],
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
@@ -94,7 +98,7 @@ class RunnerCLI(unittest.TestCase):
         self.assertTrue(plan["cases"][1]["auto_compact"])
 
     def test_reuse_requires_the_pinned_vendor_contents(self):
-        runner = runpy.run_path(str(HARNESS / "run.py"))
+        runner = runpy.run_path(str(HARNESS / "legacy_smoke.py"))
         with tempfile.TemporaryDirectory(dir=HARNESS) as scratch:
             root = Path(scratch)
             baseline = root / "MONGODB-DIAGNOSE.md"
@@ -112,7 +116,7 @@ class RunnerCLI(unittest.TestCase):
                 runner["stage_fixture"](root, root, root, 41258)
 
     def test_cleanup_reaps_a_process_that_closes_stdout_before_exiting(self):
-        runner = runpy.run_path(str(HARNESS / "run.py"))
+        runner = runpy.run_path(str(HARNESS / "sandbox_controls.py"))
         program = "import os, time; os.close(1); time.sleep(0.15)"
         with subprocess.Popen([sys.executable, "-I", "-c", program], stdout=subprocess.PIPE,
                               start_new_session=True) as child:

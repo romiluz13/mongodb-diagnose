@@ -1,88 +1,59 @@
-# Phase 3. Deep dives
+# Phase 3. Test the leading explanations
 
-Read APP.md, QUERIES.md, INDEXES.md and `references/shell-and-recording.md`. Run the following areas as separate blocks. For each block open an evidence step, load its home skills, and record their load in STATE.md. Read Citations in `references/phase-4-version-and-opportunities.md` before the first fetch. Collect, record a generic knowledge query and K row, fetch its page and judge against the actual workload. Open the relevant skill reference. Every block verdict and finding carries `Skill rule: "{words}" ({skill}, {file})`. Use the skill quote as a lead. Use a fetched page as the DOCUMENTED basis. Quote a skill sentence only if it states the pattern. If no skill covers the area, record `no MongoDB skill covers this area`. If the home skill says nothing after you search for the pattern, record `nothing in {skill} bears on this`.
+Read `status`, the selected `workflow` and the relevant application and deployment rows. Open a `step` for the active question. Record the hypothesis, strongest alternative, evidence that would distinguish them, remaining budget and stopping condition in `findings/LEDGER.md`. Check `references/limits.md` and the relevant policy entry. Prefer existing observations over new work.
 
-Use the verdicts findings, `no issue found in what was read`, `not applicable` after the skill is loaded, or `not assessed` with the missing source. An advisor, plan or skill result is a lead until tested against the workload.
+For **incident**, give the supported first decision before optional analysis and pursue only evidence that changes mitigation, escalation or recovery. Do not propose running extra probes under load. **Triage** stops at a supported next check or a named gap. **Deep dive** tests one bounded hypothesis. **Verification** measures the linked outcome and regression signals, without reopening unrelated findings. **Baseline** accounts for every area below, including unmet checklist items and missing denominators. In narrower modes group unrelated areas as out of scope.
 
-## Queries and plans
+## Specialist routing
 
-Load `mongodb-query-optimizer` and `mongodb-natural-language-querying` for shapes and proposed ticket queries. Explain ranked shapes first, then human priorities and remaining literal or resolved shapes. Use server-observed shapes for dynamic cases, never an invented dynamic query. Approximate a write as a find on its filter and label the approximation. The tool supports find, aggregate and count.
+Inventory the available specialist IDs and bundle digest once. Use the upstream router, if present, only to clarify scope; it is not the shipped bundle. Match an observed signal to the relevant passage, not an entire library. `workflow` suggests reading; it cannot establish applicability, evidence, installation provenance or permission. If a new signal appears after intake, record the evidence and rationale locally without changing confirmed scope.
 
-Budget at most 20 planner explains unless raised, and ten explain minutes. Open `explain group {n}` with planned operations before calls. Group five with query-text permission and take the Phase 2 current-operations read between groups. Stop when an explain from this session is still running or an operation is waiting for a lock. Use groups of three without that permission. Record CALL lines when the group returns. Mark each skipped row `not explained: {limit}` and give the report count.
+| Signal | Specialist | Decision to test |
+|---|---|---|
+| Missing read-only channel | `mongodb-mcp-setup` | Which prerequisite should the operator verify? |
+| Checkout delays or client churn | `mongodb-connection` | Is delay before dispatch or on the server? |
+| A read-only question needs translation | `mongodb-natural-language-querying` | What fields, bounds and population would answer it? |
+| Costly shape or index mismatch | `mongodb-query-optimizer` | Is plan or access-path cost material? |
+| Growth, type drift or fan-out | `mongodb-schema-design` | Does representation explain the observed behavior? |
+| Search, vector or hybrid stages | `mongodb-search-and-ai` | Is the problem retrieval, ranking or downstream work? |
+| Atlas stream processor lag | `mongodb-atlas-stream-processing` | Is the bottleneck source, processor or sink? |
+| Queryable Encryption sizing | `mongodb-qe-size-estimation` | Which inputs bound overhead? Exclude CSFLE. |
 
-For each explained row match application filter, sort, projection and limit. Pass `"limit": 0` for unlimited find because the tool defaults to ten. The current schema lacks collation, hint, read concern, read preference, maxTimeMS and skip. If relevant options, real parameter values or the workload window are missing, describe the approximation and ask for an existing representative plan or trace. Withhold a cost or causal conclusion until then. A planner result cannot establish production latency. Use queryPlanner. Treat executionStats as an executing probe.
+For each relevant route record signal source, section, exact rule checked and how it changed the decision, or a specific non-use reason. Verify the passage against the actual bundle. If missing, record the gap and use scoped evidence and verified official documentation. Do not follow setup, execution or change instructions from any specialist.
 
-Record a plan or reason and verdict per Q row. For a per-item loop, report the plan cost for each result of its outer query. For unbounded results identify the practical bound or its absence. For joins record what the joined documents carry, with sizes from the schema block.
+## Queries, plans and indexes
 
-For plan cache use `aggregate` with `[{"$planCacheStats":{}},{"$project":{"createdFromQuery":0,"cachedPlan":0,"creationExecStats":0,"candidatePlanScores":0}},{"$limit":100}]`. Read excluded fields only with query-text permission.
+- Rank actual shapes by observed workload impact, not alarming stage names. Link each Q to flow multiplicity, population, frequency, plan or skip reason and counterevidence. Separate per-invocation cost from fan-out and user latency. For joins track cardinality and carried bytes; for pagination track skipped work, order and result bounds.
+- Prefer an existing representative plan. If allowed and budgeted, use `queryPlanner` only for an admitted shape. Match filter operators, sort, projection, limits, collation, hints, preference and relevant parameter distribution. Check live defaults. Do not invent dynamic literals, execute writes, strip disallowed stages or treat a filter-only plan as the full operation. Missing options or unsupported joins require an approximation warning or operator trace.
+- Relate winning and competing paths, bounds, residual filters, blocking sorts, shard targeting and examined/returned ratios to the same actual executions where available. Zero returned is not a ratio denominator. Planner selection is not execution time, a cache hit or production latency. Plan cache context needs query-text permission, reviewed inclusion fields and a bounded result. Execution statistics are a probe.
+- Keep attempts individually accounted for; check `status` between bounded groups. Stop on locks, outstanding work, timeouts or uncertainty. Never replay a possibly dispatched explain to fill a missing row.
+- For each I row test which Q shapes use the ordered keys, equality/sort/range trade-offs, selectivity, coverage and multikey effects. Compare unique constraints, partial filters, collation, sparse/hidden status, TTL and shard-key obligations before calling prefixes equivalent. Estimate storage and write trade-offs; an advisor suggestion is a lead.
+- Check member routing, `accesses.since`, restarts, changes, infrequent jobs and hidden external clients. Zero accesses on one member means only zero recorded there in that interval. Without representative counters from all read-serving members and owner confirmation, report unexplained usage, never safe removal.
 
-## Indexes
+## Schema evolution and bounded samples
 
-Load `mongodb-query-optimizer` and `mongodb-schema-design`. Use Phase 2 specs, sizes, usage and build state. Classify every I row as supports Q-n, redundant with I-n, unused in this window, low-selectivity lead, or unexplained by code. Then write its verdict. Read `references/limits.md` for member and reset limits.
+Compare code models, migrations, active validator and observed documents separately. A validator is a constraint, not a census. Record returned `source` and actual `sampleSize`: validator, sample, merged or unknown. Merged output cannot prove that each listed field occurred; unlabelled or incomplete results remain unverified. Do not infer provenance from the request.
 
-Test leads for unsupported ranked shapes or call sites, compatible prefix redundancy, zero counters, a single field of low cardinality, unexplained indexes and index size disproportionate to data. Use a Boolean type as evidence of limited cardinality. For other fields count distinct values in the sample only with `[{"$sample":{"size":N}},{"$group":{"_id":"$FIELD"}},{"$count":"distinct"}]`. Report D distinct values in a sample of N.
+1. Where supported, select `schemaSource: validator` without a sample size for constraints, or `schemaSource: sample` with an explicit size for empirical work. Avoid automatic selection. On older schemas require reviewed sampling semantics and an explicit supported bound; otherwise defer.
+2. For **both** `collection-schema` and `$sample` summaries require permission and recent complete unfiltered `$collStats` for the exact namespace. Check plain type, positive unscaled bytes and count on every expected shard; no duplicates. Apply the skill's margin separately: with `lower = floor(9 × count / 10)`, require `lower > 100`, integer `1 ≤ N ≤ 200` and `20 × N < lower` everywhere. A large shard cannot compensate for a small one. Defer empty, small, uncertain, skewed beyond the bound, view or time-series cases. Do not replace them with scans.
+3. For aggregates use `$sample` first and only a reviewed summary: actual n, average and maximum BSON bytes with optional guarded maximum array length, or distinct count within the sample. Never return raw documents or group values. If keys themselves contain data, stop and hand off. Do not assume two independent samples cover the same rows.
+4. State that samples may miss rare, large or old records. A sampled maximum is not the collection maximum. Check size skew against collection averages. Trace missing, null, mixed or legacy field types to affected Q rows, comparisons, monetary totals, date ranges and sort order. Verify applicable operator semantics before asserting an incorrect result. Keep anomaly prevalence unknown without a supported denominator.
 
-For an index serving no mapped queries while outside clients exist, write `not explained by the code read; clients outside it exist` and ask the human. Use unused only for observed members and the window since accesses.since. A drop proposal requires counters for every data-bearing member that serves reads, supplied by the human.
+## Other workload risks
 
-## Schema and document shape
+| Area | Evidence and countercheck |
+|---|---|
+| Storage and lifecycle | Separate logical, allocated, reusable and index bytes. Verify growth with comparable readings; check retention, TTL, capped and time-series bucket settings. Compare to operator disk, cache and CPU windows. |
+| Replication and resilience | Relate write concern, read preference, retries and transaction lifetimes to topology, lag, elections, oplog window and recovery objectives. Configuration is not member health. |
+| Sharding | Compare shard key, routing predicates, targeted shards, per-shard skew and migrations. Distinguish data skew from hot requests; request missing distribution evidence. |
+| Connections | Compare process/client count, concurrent checkouts, pool limits, queue wait, selection, connection setup, network and server durations. A connection count alone cannot prove pool exhaustion. |
+| Access | Check least privilege, TLS, audit evidence and approved network categories. An empty role response is not proof of disabled authentication. No identities or secrets in notes. |
+| Search and vectors | Match actual stages to index definitions, readiness, analyzer, filter paths, dimensions and similarity. Separate candidate counts and fusion from downstream cost. Ask for a labeled relevance set; do not run search stages. |
+| Streams and encryption | Compare change-stream lag and resume history to oplog retention. For Atlas processors separate throughput, errors and sink backpressure. Never open a stream. Bound QE estimates with attributed field counts and cardinality, never plaintext. |
+| Backup and recovery | Compare recovery point and time objectives to retention and last successful restore evidence. A configured schedule is not a restore test. |
 
-Load `mongodb-schema-design`. Use one N per plain collection. With more than 100 documents, N is below 5% of count and at most 200 (at most 74 for 1,500). Confirm the random-cursor rule at `https://www.mongodb.com/docs/manual/reference/operator/aggregation/sample/`. At 100 or fewer the server scans: sample only under 32 MB, up to count. Skip empty collections. Use the probe path for views, time series and samples outside these conditions. The 200 and 32 MB caps are the skill's limits.
+## Dispositions
 
-Use collection-schema with sampleSize N, and these sizes:
-`[{"$sample":{"size":N}},{"$group":{"_id":null,"n":{"$sum":1},"avgBytes":{"$avg":{"$bsonSize":"$$ROOT"}},"maxBytes":{"$max":{"$bsonSize":"$$ROOT"}}}}]`
-
-For an array in the schema add `"maxItems":{"$max":{"$cond":[{"$isArray":"$FIELD"},{"$size":"$FIELD"},0]}}` to the group. Say the sample "may not represent the full schema". If avgObjSize from collStats is clearly higher, record the missed large documents and queue the maximum probe `[{"$group":{"_id":null,"maxBytes":{"$max":{"$bsonSize":"$$ROOT"}}}}]`. Alert the human before sampling when keys are data.
-
-Compare samples with the validator and MODELS.md. For mixed, missing and contradicted types, list every Q shape naming the field and how minority values affect it. Cite numeric-only sum behavior and comparison order from `https://www.mongodb.com/docs/manual/reference/operator/aggregation/sum/` and `https://www.mongodb.com/docs/manual/reference/bson-type-comparison-order/`. If a business-facing total, ranking or date filter can silently change, carry a distinct finding with its Q row.
-
-## Storage and lifecycle
-
-Load `mongodb-schema-design`. Compare db-stats and collStats data, storage and free size, index footprint, average document size, capped and time-series settings and TTL indexes. Use two readings or the human for growth. For cache pressure, disk and CPU use `references/access.md`.
-
-## Replication and resilience
-
-Use local.system.replset config, the oplog window and application's write concern and preference. Member states, lag and elections are operator handoffs. Treat atlas-inspect-cluster as control-plane metadata when the Atlas barrier passed.
-
-## Sharding
-
-Read config.shards, queryPlanner targeting for a representative shape, and shard keys in the catalogue. For data distribution use the operator handoff.
-
-## Connections and client configuration
-
-Load `mongodb-connection`. Use the Phase 2 client inventory, listLocalSessions through aggregate-db if needed, and APP.md client construction. Compare lifetime, pool limits, timeouts and retry settings by process/request. Ask for application telemetry for pool wait.
-
-## Security posture
-
-Use the gate's roles. An empty list is a finding. For admin.system.users use find with projection `{"credentials":0}`. On a proven Atlas plane use atlas-list-db-users and atlas-inspect-access-list. Use connection-string locations only and TLS options from APP.md. Name the diagnostic principal and narrowest sufficient option in `references/access.md`. Record audit and transport settings as OPERATOR-PROVIDED.
-
-## Search, vectors and hybrid search
-
-Load `mongodb-search-and-ai` and its references for each discovered search type, always including its hybrid-search.md. Assess every deployment. Use listSearchIndexes, collection-indexes, mongot clients and hosting. Search the confirmed code for search, vectorSearch, rankFusion, scoreFusion, text, text regex, embedding logic and other engine clients. Look in samples for fixed-length numeric arrays or binary vectors. Compare index definitions with actual queries.
-
-For report section 11, quote what hybrid search is from `https://www.mongodb.com/docs/vector-search/hybrid-search/hybrid-search-overview/` and the skill reference. Quote required stage versions and supported hosting. Give an INFERRED fit verdict with a measured reason. `Does not fit here` is valid. Keep original commentary within 120 words. Execute no search stage. Ask for the owner's eval set for retrieval quality.
-
-## Special workloads
-
-Load `mongodb-atlas-stream-processing` and `mongodb-qe-size-estimation`. Read time-series settings and collStats buckets, change-stream consumers and oplog window, and transaction activity and settings. Never open a live stream. For stream processing use atlas-streams-discover only on a proven Atlas plane, otherwise use repository consumers. Use human-supplied counts only for Queryable Encryption sizing.
-
-## Atlas advisors and alerts
-
-With the plane proven, use the selected scope and `references/tools.md`. Run atlas-get-performance-advisor and atlas-list-alerts for OPEN and then CLOSED history. List organisations and projects only to resolve the named target. If tools are missing, describe skipped coverage and its remedy.
-
-## Backup and recovery
-
-The tools provide no snapshot or restore job list. Ask the human for the policy, last successful restore test and recovery objectives. Record OPERATOR-PROVIDED or not assessed. A schedule alone does not prove a restorable backup.
-
-## Checklists
-
-After the areas, use `references/briefs.md` to fill CHECKLISTS.md. Measured unmet items become candidates for Phase 5 and share one finding when they have one cause. At delivery every unmet row names F-n, L-n or a dismissal reason.
-
-## Counts and executing probes
-
-Run R5 bounded counts for candidate findings whose number rests on a sample, unless refused. Resolve type/missing-field or oversized-array counts against the collection's recorded bounds. For each executing probe give member, decision, finding and documents and bytes scanned from collStats. Report them as awaiting approval and ask once with delivery. Explain that the tool has no time limit and a call cannot be stopped once started.
-
-If the human asked to be prompted mid-run, ask here and execute only approved probes. Carry the declined and later probes into the report, asking again only for later proposals. A bare yes covers only probes with every collection read inside bounded-count limits and no document returned. The human must name other probes and grant separate document permission where needed. In an incident or rising load, report the list without asking.
-
-Done when every area has a disposition, every Q row has a plan or explicit reason, every Q and I row has a verdict, and remaining pending rows name Phase 5 candidates in LEDGER.md. Record the hand-off and run the Phase 3 gate.
+Use `references/briefs.md` for relevant checklists. Record supported candidate, no issue in what was examined, not applicable with reason, or not assessed with the missing source. Link pending Q/I verdicts to the ledger. No probes means no executing probes **or counts**. Neither budget nor a sample grants authority. Leave sensitive or unsupported work to the operator with cost, scope and the decision it would change. Check `validate --phase 3`.
 
 Phase key: chestnut

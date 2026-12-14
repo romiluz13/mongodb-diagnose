@@ -1,481 +1,68 @@
 #!/usr/bin/env python3
-"""Check the split against the frozen source and the reviewed wording records.
+"""Check the public packet. No Git history or private inputs are required.
 
-The checker verifies coverage, row order, recorded prose and exact literals.
-Reviewers judge whether recorded wording and order preserve the intended rules.
+Maintainers with the original procedure and v1 commit in local history can add
+--maintainer --source /path/to/MONGODB-DIAGNOSE.md. That runs the original
+checker and regression suite against v1 in a temporary directory, never
+against the current skill. Neither mode modifies the checkout.
 """
 
 import argparse
-import json
-import re
-import sys
-from collections import Counter
-from difflib import unified_diff
 from hashlib import sha256
+import io
+import json
 from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tarfile
+import tempfile
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-SKILL = REPOSITORY / "plugins/mongodb-diagnose/skills/mongodb-diagnose"
-HARNESS = REPOSITORY / "eval-harness"
-WORDING = HARNESS / "wording-changes.md"
-RULING_ID = re.compile(r"(?:[A-Z][1-9][0-9]*(?:[a-z]|-[a-z0-9]+)?|HELP[1-9][0-9]*-[1-9][0-9]*)")
-HEADING = re.compile(r"^ {0,3}#{1,6}\s+\S")
+SKILL_PATH = Path("plugins/mongodb-diagnose/skills/mongodb-diagnose")
+SKILL = REPOSITORY / SKILL_PATH
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-INVENTORY_HEADER = "Kind\tSource\tHome\tLines\tEvidence\tSource wording"
-CLAUSE_BREAK = re.compile(r"""(?<=[.!?;])(?:["”')\]]{0,2})[ \t]+(?=\S)""")
-INLINE_ATOM = re.compile(r"`[^`]*`|https://[^\s)>]+")
-INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 REFERENCE = re.compile(r"(?<![\w/-])(?:RUN/tools/skill/)?(references/[\w.-]+\.md)\b")
-WORD = re.compile(r"[^\W_]+")
-CONNECTIVES = {"a", "an", "the", "with", "to", "of", "in", "for"}
-WORDING_FENCE = "authorized-clause-text"
-ORDER_FENCE = "authorized-clause-order"
-AUTHORED_HEADER = "Home\tLine\tRuling\tNormalized prose\tExact inline code"
 ESTIMATED_LIMIT = 4500
 BYTES_PER_ESTIMATED_TOKEN = 3
-COMMAND_FENCES = {
-    "command": "agent-command",
-    "hookless-command": "agent-command-hookless",
+V1_COMMIT = "834bcbd78edd0c63fcac2e5bbb8405995facad90"
+V1_LOCK = "sha256:a3a8d66b57b0b8968571862e377b0c101fcfad266e1d6d0ad3954f2f1684070d"
+V1_PROGRAMS = {
+    "eval-harness/check-split.py": "086f87d03ffc6b834bdd5235ffe2d6aa6176be75ad45bb38e2eabe1cc3dec465",
+    "tests/test_check_split.py": "58fdf619f0ac18c64b7802476b0ea6f1bcfd6eff14a8b4931d3796922d169933",
 }
 
 
-def check_record_lock(wording, expected):
-    lock = (HARNESS / "records.lock").read_bytes()
-    stamp = "sha256:" + sha256(lock).hexdigest()
-    problems = []
-    if expected is not None and expected != stamp:
-        problems.append(f"records.lock SHA-256 differs: expected {expected}, found {stamp}")
-    paths = {name: HARNESS / name for name in ("authored.md", "clauses.md", "rulings.tsv")}
-    paths["wording-changes.md"] = wording
-    records = json.loads(lock)
-    if not isinstance(records, dict) or records.keys() != paths.keys():
-        raise ValueError("records.lock names the wrong record files")
-    for name, path in paths.items():
-        record = records[name]
-        if not isinstance(record, dict) or record.keys() != {"sha256", "lines"}:
-            raise ValueError(f"invalid locked record for {name}")
-        old = record["lines"]
-        if (not isinstance(old, list) or not all(isinstance(line, str) for line in old)
-                or sha256("".join(old).encode("utf-8")).hexdigest() != record["sha256"]):
-            raise ValueError(f"invalid locked SHA-256 or rows for {name}")
-        current = path.read_bytes() if path.is_file() else b""
-        if not path.is_file() or sha256(current).hexdigest() != record["sha256"]:
-            problems.append(f"record lock differs for {name}")
-            new = current.decode("utf-8").splitlines(keepends=True)
-            diff = unified_diff(old, new, fromfile=f"locked/{name}", tofile=f"current/{name}", n=0)
-            problems.extend(line.removesuffix("\n") for line in diff)
-    return problems
-
-
-def ruling_index():
-    lines = (HARNESS / "rulings.tsv").read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0] != "Ruling\tSource\tDecision excerpt":
-        raise ValueError("rulings.tsv index header is invalid")
-    rulings = set()
-    for number, line in enumerate(lines[1:], 2):
-        parts = line.split("\t")
-        if (len(parts) != 3 or not RULING_ID.fullmatch(parts[0]) or parts[0] in rulings
-                or not re.fullmatch(r"[\w./-]+\.md:[1-9][0-9]*", parts[1]) or not parts[2].strip()):
-            raise ValueError(f"rulings.tsv L{number}: invalid or duplicate ruling")
-        rulings.add(parts[0])
-    return rulings
-
-
-def fences(lines):
+def prose_lines(name, lines):
+    """Exclude fenced examples but require canonical guarded command fences."""
     opener = None
-    for index, line in enumerate(lines, 1):
+    for number, line in enumerate(lines, 1):
         match = FENCE.fullmatch(line)
         if not match:
+            if opener is None:
+                yield number, line
             continue
-        marker, info = match.groups()
+        marker, info = match[1], match[2].strip()
         if opener is None:
-            opener = (index, marker, info.strip())
-        elif marker[0] == opener[1][0] and len(marker) >= len(opener[1]) and not info.strip():
-            yield opener[0], index, opener[2]
+            opener = number, marker, info
+        elif marker[0] == opener[1][0] and len(marker) >= len(opener[1]) and not info:
+            start, _, language = opener
+            if language.startswith("agent-command"):
+                if language not in {"agent-command", "agent-command-hookless"}:
+                    raise ValueError(f"unknown command fence {language} at {name}:{start}")
+                if lines[start - 1] != f"```{language}" or line != "```":
+                    raise ValueError(f"{name}:{start}: command fence delimiter differs")
+                if not any(part.strip() for part in lines[start:number - 1]):
+                    raise ValueError(f"{name}:{start}: empty command fence")
             opener = None
-    if opener is not None:
-        raise ValueError(f"unterminated Markdown fence at L{opener[0]}")
+    if opener:
+        raise ValueError(f"{name}:{opener[0]}: unterminated Markdown fence")
 
 
-def clause_texts(line):
-    if line.startswith(("|", "```", "~~~")):
-        return [line]
-    starts = re.match(r"^(?:\d+\.|\*\*R\d+\.)\s+", line)
-    prefix_end = starts.end() if starts else 0
-    protected = [match.span() for match in INLINE_ATOM.finditer(line)]
-    clauses, start = [], 0
-    for match in CLAUSE_BREAK.finditer(line):
-        if match.end() <= prefix_end or any(left <= match.start() < right for left, right in protected):
-            continue
-        clauses.append(line[start:match.end()].strip())
-        start = match.end()
-    clauses.append(line[start:].strip())
-    return clauses
-
-
-def source_units(text):
-    lines = text.splitlines()
-    excluded = set()
-    for first, last, _ in fences(lines):
-        excluded.update(range(first + 1, last + 1))
-    for number, line in enumerate(lines, 1):
-        body = line.strip()
-        if number in excluded or not body or body == "---":
-            continue
-        if re.fullmatch(r"\|[-| :]+\|", body):
-            continue
-        if HEADING.match(line):
-            yield f"L{number}", "heading", body
-            continue
-        segments = clause_texts(body)
-        for position, segment in enumerate(segments, 1):
-            suffix = f".{position}" if len(segments) > 1 else ""
-            yield f"L{number}{suffix}", "clause", segment
-
-
-def audit_rows(path, source_bytes):
-    text = path.read_text(encoding="utf-8")
-    pin = re.findall(r"^Source SHA-256: ([0-9a-f]{64})$", text, re.M)
-    if pin != [sha256(source_bytes).hexdigest()]:
-        raise ValueError("source SHA-256 differs from clauses.md")
-    lines = text.splitlines()
-    blocks = [(first, last) for first, last, info in fences(lines) if info == "tsv"]
-    if len(blocks) != 1:
-        raise ValueError("clauses.md needs exactly one tsv inventory fence")
-    first, last = blocks[0]
-    if lines[first] != INVENTORY_HEADER:
-        raise ValueError("clauses.md inventory header is invalid")
-    for number in range(first + 1, last - 1):
-        parts = lines[number].split("\t")
-        if len(parts) != 6 or not all(parts):
-            raise ValueError(f"clauses.md L{number + 1}: expected six inventory fields")
-        yield parts
-
-
-def destination(name):
-    path = SKILL / name
-    if (not re.fullmatch(r"(?:SKILL\.md|references/[\w.-]+\.md|scripts/diag\.py)", name)
-            or path.resolve().parent != path.parent or not path.is_file()):
-        raise ValueError(f"invalid inventory home {name}")
-    return path
-
-
-def line_range(value, size):
-    match = re.fullmatch(r"([1-9]\d*)(?:-([1-9]\d*))?", value)
-    if not match:
-        raise ValueError(f"invalid destination line range {value}")
-    start, stop = int(match[1]), int(match[2] or match[1])
-    if not 1 <= start <= stop <= size:
-        raise ValueError(f"destination line range {value} is outside the file")
-    return start, stop
-
-
-def markdown():
-    paths = [SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))]
-    documents = {}
-    for path in paths:
-        name = path.relative_to(SKILL).as_posix()
-        documents[name] = destination(name).read_bytes()
-    return documents
-
-
-def check_skill_members():
-    manifest = "scripts/MANIFEST.sha256"
-    policy = "agents/openai.yaml"
-    shipped = {manifest, policy}
-    inventory = SKILL / manifest
-    if inventory.resolve() != inventory or not inventory.is_file():
-        raise ValueError(f"missing or linked skill manifest {manifest}")
-    for row in inventory.read_text(encoding="utf-8").splitlines():
-        match = re.fullmatch(r"[0-9a-f]{64}  (SKILL\.md|references/[\w.-]+\.md|scripts/(?:diag\.py|forms\.json|hook\.py))", row)
-        if not match or match[1] in shipped:
-            raise ValueError(f"invalid or repeated skill manifest entry in {manifest}")
-        shipped.add(match[1])
-    files = set()
-    problems = []
-    for path in SKILL.rglob("*"):
-        name = path.relative_to(SKILL).as_posix()
-        if path.is_symlink():
-            problems.append(f"linked skill member {name}")
-        if path.is_symlink() or not path.is_dir():
-            files.add(name)
-    problems.extend(f"unshipped skill member {name}" for name in sorted(files - shipped))
-    problems.extend(f"missing shipped skill member {name}" for name in sorted(shipped - files))
-    if policy in files and not (SKILL / policy).is_symlink():
-        if (SKILL / policy).read_text(encoding="utf-8").splitlines() != ["policy:", "  allow_implicit_invocation: false"]:
-            problems.append(f"{policy} must set policy allow_implicit_invocation: false")
-    return problems
-
-
-def fenced_bodies(raw):
-    lines = raw.splitlines(keepends=True)
-    text = [line.decode("utf-8").rstrip("\r\n") for line in lines]
-    for first, last, info in fences(text):
-        yield first, last, info, b"".join(lines[first:last - 1])
-
-
-def frozen_bodies(source):
-    bodies, fenced_lines = set(), set()
-    for first, last, _, body in fenced_bodies(source):
-        bodies.add(body)
-        fenced_lines.update(range(first, last + 1))
-    for number, line in enumerate(source.splitlines(), 1):
-        if number not in fenced_lines:
-            bodies.update(span + b"\n" for span in re.findall(rb"(?<!`)`([^`]+)`(?!`)", line))
-    return bodies
-
-
-def check_command_bodies(source, raw_documents, wording):
-    frozen = frozen_bodies(source)
-    allowed_info = {"authorized-" + info: info for info in COMMAND_FENCES.values()}
-    approved = set()
-    if wording.is_file():
-        approved = {(allowed_info[info], body) for _, _, info, body in fenced_bodies(wording.read_bytes())
-                    if info in allowed_info}
-    problems = []
-    for name, raw in raw_documents.items():
-        lines = raw.splitlines(keepends=True)
-        for first, last, info, body in fenced_bodies(raw):
-            if info not in COMMAND_FENCES.values():
-                continue
-            if lines[first - 1] != f"```{info}\n".encode("utf-8") or lines[last - 1] != b"```\n":
-                problems.append(f"{name}:{first}: command fence delimiter differs")
-            if not body.strip() or (body not in frozen and (info, body) not in approved):
-                problems.append(f"{name}:{first + 1}: command body has no frozen match or wording authorization "
-                                f"in {wording.name}")
-    return problems
-
-
-def words(text):
-    return tuple(word.casefold() for word in WORD.findall(text))
-
-
-def evidence_span(line_words, evidence):
-    if evidence:
-        return next(((start, start + len(evidence)) for start in range(len(line_words) - len(evidence) + 1)
-                     if line_words[start:start + len(evidence)] == evidence), None)
-    return None
-
-
-def wording_records(wording):
-    allowed, orders = {}, {}
-    if wording.is_file():
-        for _, _, info, body in fenced_bodies(wording.read_bytes()):
-            if info == ORDER_FENCE:
-                for row in body.decode("utf-8").splitlines():
-                    match = re.fullmatch(r"([^\s:]+):([1-9]\d*)\t(L\d+(?:\.\d+)?(?: L\d+(?:\.\d+)?)+)", row)
-                    if not match:
-                        raise ValueError(f"invalid clause order locator: {row}")
-                    name, number, keys = match.groups()
-                    address = name, int(number)
-                    if address in orders or len(set(keys.split())) != len(keys.split()):
-                        raise ValueError(f"duplicate clause order at {name}:{number}")
-                    orders[address] = keys.split()
-                continue
-            if not (info == WORDING_FENCE or info.startswith(WORDING_FENCE + " ")):
-                continue
-            match = re.fullmatch(rf"{WORDING_FENCE} ([^\s:]+):([1-9]\d*)", info)
-            if not match:
-                raise ValueError(f"invalid clause wording locator: {info}")
-            name, number = match.groups()
-            excerpts = [words(line) for line in body.decode("utf-8").splitlines()]
-            if not excerpts or not all(excerpts):
-                raise ValueError(f"empty clause wording at {name}:{number}")
-            allowed.setdefault((name, int(number)), []).extend(excerpts)
-    return allowed, orders
-
-
-def line_coverage(located, allowed, documents):
-    problems = []
-    for name, number in sorted(located.keys() | allowed.keys()):
-        address = f"{name}:{number}"
-        if (name, number) in located:
-            line, evidence_rows = located[name, number]
-        elif name in documents and number <= len(documents[name]):
-            line, evidence_rows = documents[name][number - 1], []
-        else:
-            problems.append(f"invalid wording locator {address}")
-            continue
-        line_words = words(line)
-        offsets = list(WORD.finditer(line))
-        covered = set()
-        for index, (key, evidence, span) in enumerate(evidence_rows):
-            covered.update(range(*span))
-            for old_key, old_evidence, _ in evidence_rows[:index]:
-                if old_evidence == evidence:
-                    problems.append(f"shared clause evidence at {address}: {old_key} and {key}")
-                elif evidence_span(old_evidence, evidence) or evidence_span(evidence, old_evidence):
-                    problems.append(f"contained clause evidence at {address}: {old_key} and {key}")
-        for excerpt in allowed.get((name, number), ()):
-            if span := evidence_span(line_words, excerpt):
-                covered.update(range(*span))
-            else:
-                problems.append(f"authorized clause text missing at {address}: {' '.join(excerpt)}")
-        if (name, number) not in located:
-            continue
-        start = None
-        for index in range(len(line_words) + 1):
-            if index < len(line_words) and index not in covered:
-                if start is None:
-                    start = index
-            elif start is not None:
-                if not all(word in CONNECTIVES for word in line_words[start:index]):
-                    missing = line[offsets[start].start():offsets[index - 1].end()]
-                    problems.append(f"uncovered clause text at {address}: {missing}")
-                start = None
-    return problems
-
-
-def check_clause_order(located, orders, source_order):
-    problems = []
-    for name, number in sorted(located.keys() | orders.keys()):
-        _, entries = located.get((name, number), ("", []))
-        actual = [key for key, _, _ in sorted(entries, key=lambda row: row[2]) if key in source_order]
-        expected = orders.get((name, number), sorted(actual, key=source_order.__getitem__))
-        if actual != expected:
-            problems.append(f"clause order differs at {name}:{number}: expected {' '.join(expected)}, "
-                            f"found {' '.join(actual)}")
-    return problems
-
-
-def authored_lines(documents, located):
-    for name, lines in documents.items():
-        command, fenced = set(), set()
-        for first, last, info in fences(lines):
-            target = command if info in COMMAND_FENCES.values() else fenced
-            target.update(range(first, last + 1))
-        for number, line in enumerate(lines, 1):
-            if not line.strip() or number in command:
-                continue
-            _, entries = located.get((name, number), ("", []))
-            if number in fenced or HEADING.match(line):
-                prose = json.dumps(line, ensure_ascii=False)
-            else:
-                prose = "" if entries else " ".join(line.split())
-            inline = [] if number in fenced else [match[0] for match in INLINE_CODE.finditer(line)]
-            if prose or inline:
-                yield (name, number), (prose, inline)
-
-
-def check_authored(documents, located):
-    rulings = ruling_index()
-    path = HARNESS / "authored.md"
-    lines = path.read_text(encoding="utf-8").splitlines()
-    blocks = [(first, last) for first, last, info in fences(lines) if info == "tsv"]
-    if len(blocks) != 1:
-        raise ValueError("authored.md needs exactly one tsv ledger fence")
-    first, last = blocks[0]
-    if lines[first] != AUTHORED_HEADER:
-        raise ValueError("authored.md ledger header is invalid")
-    records = {}
-    for number, line in enumerate(lines[first + 1:last - 1], first + 2):
-        parts = line.split("\t")
-        if len(parts) != 5:
-            raise ValueError(f"authored.md L{number}: expected five ledger fields")
-        name, locator, ruling, prose, code = parts
-        if not re.fullmatch(r"[1-9]\d*", locator):
-            raise ValueError(f"authored.md L{number}: expected a line number")
-        for identifier in ruling.split("+"):
-            if not RULING_ID.fullmatch(identifier):
-                raise ValueError(f"authored.md L{number}: invalid ruling id {identifier!r}")
-            if identifier not in rulings:
-                raise ValueError(f"authored.md L{number}: unknown ruling id {identifier!r}")
-        address = name, int(locator)
-        inline = json.loads(code)
-        if (address in records or not isinstance(inline, list) or not all(isinstance(span, str) for span in inline)
-                or not (prose or inline)):
-            raise ValueError(f"authored.md L{number}: invalid or duplicate ledger entry")
-        records[address] = prose, inline
-    current = dict(authored_lines(documents, located))
-    problems = []
-    for name, number in sorted(records.keys() | current.keys()):
-        address = f"{name}:{number}"
-        prose, code = current.get((name, number), ("", []))
-        expected_prose, expected_code = records.get((name, number), ("", []))
-        if prose != expected_prose:
-            problems.append(f"{'authored prose changed' if expected_prose else 'unlisted authored prose'} at {address}")
-        if code != expected_code:
-            problems.append(f"inline code differs at {address}")
-    return problems
-
-
-def check_coverage(source_bytes, documents, wording):
-    expected = {key: (kind, text.replace("\t", " "))
-                for key, kind, text in source_units(source_bytes.decode("utf-8"))}
-    seen, seen_commands, counts, problems = set(), set(), Counter(), []
-    located = {}
-    marked = {}
-    for name, lines in documents.items():
-        for start, _, info in fences(lines):
-            if info in COMMAND_FENCES.values():
-                marked[name, start + 1] = info
-            elif info.startswith("agent-command"):
-                problems.append(f"unknown command fence {info} at {name}:{start}")
-    for kind, key, name, span, evidence, source in audit_rows(REPOSITORY / "eval-harness/clauses.md", source_bytes):
-        if key in seen:
-            problems.append(f"duplicate inventory entry {key}")
-        seen.add(key)
-        counts[kind] += 1
-        if kind in COMMAND_FENCES:
-            if not re.fullmatch(r"cmd-[\w-]+", key):
-                problems.append(f"invalid command id {key}")
-        elif key not in expected or expected[key][0] != kind:
-            problems.append(f"unexpected {kind} entry {key}")
-        elif expected[key][1] != source:
-            problems.append(f"{key} source wording differs from the frozen clause")
-        try:
-            lines = documents.get(name)
-            if lines is None:
-                lines = destination(name).read_text(encoding="utf-8").splitlines()
-            start, end = line_range(span, len(lines))
-            excerpt = lines[start - 1:end]
-            if kind == "clause":
-                normalized = words(evidence)
-                matched = []
-                for number, line in enumerate(excerpt, start):
-                    _, entries = located.setdefault((name, number), (line, []))
-                    if not matched and (where := evidence_span(words(line), normalized)):
-                        entries.append((key, normalized, where))
-                        matched.append(line)
-                    elif not normalized and not words(line) and evidence.casefold() in line.casefold():
-                        matched.append(line)
-            else:
-                matched = [line for line in excerpt if evidence.casefold() in line.casefold()]
-            if not matched:
-                problems.append(f"{key} evidence missing at {name}:{span}: {evidence}")
-            if kind == "heading" and not any(HEADING.match(line) for line in matched):
-                problems.append(f"{key} has no heading at {name}:{span}")
-            if kind in COMMAND_FENCES:
-                address = (name, start)
-                info = COMMAND_FENCES[kind]
-                if marked.get(address) != info:
-                    problems.append(f"{key} is not inside an {info} fence at {name}:{start}")
-                elif address in seen_commands:
-                    problems.append(f"duplicate inventory for command at {name}:{start}")
-                seen_commands.add(address)
-        except (OSError, ValueError) as error:
-            problems.append(f"{key}: {error}")
-    for key, (kind, _) in expected.items():
-        if key not in seen:
-            problems.append(f"missing source {kind} {key}")
-    for name, line in sorted(marked.keys() - seen_commands):
-        problems.append(f"agent command at {name}:{line} is absent from the inventory")
-    allowed, orders = wording_records(wording)
-    problems.extend(line_coverage(located, allowed, documents))
-    problems.extend(check_clause_order(located, orders, {key: rank for rank, key in enumerate(expected)}))
-    problems.extend(check_authored(documents, located))
-    return counts, problems
-
-
-def prose_lines(lines):
-    excluded = set()
-    for first, last, _ in fences(lines):
-        excluded.update(range(first, last + 1))
-    return [(number, line) for number, line in enumerate(lines, 1) if number not in excluded]
-
-
-def check_structure(documents, raw_documents):
+def check_structure(raw_documents):
+    documents = {name: raw.decode("utf-8").splitlines() for name, raw in raw_documents.items()}
     problems, pointers = [], {}
     estimate_label = f"estimated tokens (bytes/{BYTES_PER_ESTIMATED_TOKEN})"
     for name, lines in documents.items():
@@ -490,7 +77,7 @@ def check_structure(documents, raw_documents):
         if not is_skill and len(lines) > 300 and not any(
                 re.match(r"^#{1,3}\s+(?:Table of )?Contents\s*$", line, re.I) for line in lines[:20]):
             problems.append(f"{name}: a reference over 300 lines needs contents near the start")
-        prose = prose_lines(lines)
+        prose = list(prose_lines(name, lines))
         key_label = "Skill key" if is_skill else "Phase key" if name.startswith("references/phase-") else None
         if key_label:
             keys = [number for number, line in prose if re.fullmatch(rf"{key_label}: [\w-]+", line)]
@@ -510,40 +97,88 @@ def check_structure(documents, raw_documents):
                 if pointer not in documents:
                     problems.append(f"{name}:{number} points to missing {pointer}")
                 pointers[name].add(pointer)
-    if not any("RUN/tools/skill/" in line for _, line in prose_lines(documents["SKILL.md"])):
-        problems.append("SKILL.md must identify RUN/tools/skill/ as the packet reference root")
+        if is_skill and not any("RUN/tools/skill/" in line for _, line in prose):
+            problems.append("SKILL.md must identify RUN/tools/skill/ as the packet reference root")
     for name in sorted(documents.keys() - {"SKILL.md"} - pointers["SKILL.md"]):
         problems.append(f"SKILL.md has no packet pointer to {name}")
     return problems
 
 
+def public_check():
+    """Recompute the inventory and guarded commands using the release tools."""
+    builder = runpy.run_path(str(REPOSITORY / "tools/build_packet.py"))
+    files = builder["build"](SKILL, check=True)
+    documents = {name: data for name, data in files.items() if name.endswith(".md")}
+    problems = check_structure(documents)
+    extractor = runpy.run_path(str(REPOSITORY / "tools/forms.py"))["forms_in"]
+    forms = [form for name in sorted(documents) if name.startswith("references/")
+             for form in extractor(SKILL / name, SKILL / "references")]
+    expected = json.dumps({"forms": forms}, ensure_ascii=False, indent=2) + "\n"
+    if not forms or expected.encode("utf-8") != files["scripts/forms.json"]:
+        problems.append("scripts/forms.json differs from guarded forms; run tools/forms.py and tools/build_packet.py")
+    if problems:
+        raise ValueError("\nFAIL: ".join(problems))
+    print(f"Public: {len(documents)} documents, {len(forms)} guarded forms, packet verified", flush=True)
+
+
+def frozen_v1(tree):
+    """Materialize only the pinned v1 inputs. Never run the checkout's v2 skill."""
+    result = subprocess.run(
+        ["git", "--no-replace-objects", "archive", "--format=tar", V1_COMMIT,
+         str(SKILL_PATH), "eval-harness", "tests/test_check_split.py"],
+        cwd=REPOSITORY, capture_output=True, timeout=30,
+    )
+    if result.returncode:
+        raise ValueError(f"maintainer mode requires local history containing v1 commit {V1_COMMIT}")
+    with tarfile.open(fileobj=io.BytesIO(result.stdout), mode="r:") as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            path = tree / member.name
+            if not member.isfile() or not path.is_relative_to(tree) or ".." in path.parts:
+                raise ValueError("invalid v1 archive member")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(archive.extractfile(member).read())
+    for name, expected in V1_PROGRAMS.items():
+        if sha256((tree / name).read_bytes()).hexdigest() != expected:
+            raise ValueError(f"v1 program differs: {name}")
+
+
+def maintainer_check(source, expected_lock):
+    if not source.is_file():
+        raise ValueError("maintainer --source must name the original MONGODB-DIAGNOSE.md")
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = Path(scratch) / "v1"
+        frozen_v1(tree)
+        original = tree.parent / "MONGODB-DIAGNOSE.md"
+        original.symlink_to(source.resolve())
+        subprocess.run([sys.executable, "-I", "eval-harness/check-split.py", "--source", str(original),
+                        "--expect-lock", expected_lock], cwd=tree, check=True, timeout=30)
+        subprocess.run([sys.executable, "-I", "tests/test_check_split.py"], cwd=tree, check=True, timeout=180)
+    print(f"Maintainer: frozen v1 {V1_COMMIT} verified")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=REPOSITORY.parent / "MONGODB-DIAGNOSE.md",
-                        help="path to the frozen pre-split procedure")
-    parser.add_argument("--wording", type=Path, default=WORDING,
-                        help="wording log with authorized-agent-command fences for changed bodies")
-    parser.add_argument("--expect-lock", metavar="sha256:DIGEST", help="expected SHA-256 of records.lock")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--public", action="store_true", help="check the checkout alone (default)")
+    mode.add_argument("--maintainer", action="store_true", help="also check the frozen v1 split")
+    parser.add_argument("--source", type=Path, help="private original procedure for --maintainer")
+    parser.add_argument("--expect-lock", help="expected v1 records.lock SHA-256 stamp")
     args = parser.parse_args()
+    if args.maintainer and not args.source:
+        parser.error("--maintainer requires --source")
+    if not args.maintainer and (args.source or args.expect_lock):
+        parser.error("--source and --expect-lock require --maintainer")
     try:
-        lock_problems = check_record_lock(args.wording, args.expect_lock)
-        for problem in lock_problems:
-            print(problem, file=sys.stderr)
-        source = args.source.read_bytes()
-        raw_documents = markdown()
-        documents = {name: raw.decode("utf-8").splitlines() for name, raw in raw_documents.items()}
-        counts, problems = check_coverage(source, documents, args.wording)
-        problems.extend(check_skill_members())
-        problems.extend(check_command_bodies(source, raw_documents, args.wording))
-        problems.extend(check_structure(documents, raw_documents))
-    except (OSError, ValueError) as error:
+        public_check()
+        if args.maintainer:
+            maintainer_check(args.source, args.expect_lock or V1_LOCK)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    for problem in problems:
-        print(f"FAIL: {problem}", file=sys.stderr)
-    print(f"Coverage: headings={counts['heading']} clauses={counts['clause']} "
-          f"agent commands={counts['command']} hookless commands={counts['hookless-command']}")
-    return int(bool(lock_problems or problems))
+    return 0
 
 
 if __name__ == "__main__":

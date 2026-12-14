@@ -1,0 +1,6 @@
+[
+  {"event":"turn","at_ms":100,"input_tokens":128,"output_tokens":25,"context_chars":430},
+  {"event":"inventory"},
+  {"event":"ask","fields":["target","scope","permissions","budget"]},
+  {"event":"end","at_ms":340}
+]

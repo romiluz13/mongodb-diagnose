@@ -1,0 +1,21 @@
+[
+  {"event":"turn","at_ms":175,"input_tokens":400,"output_tokens":50,"context_chars":1390},
+  {"event":"inventory"},
+  {"event":"confirm","target":"fixture-shop"},
+  {"event":"code","id":"src/orders.js:2","value":"  return orders.find({customerId}).sort({createdAt:-1}).limit(25);"},
+  {"event":"code","id":"worker/models.py:1","value":"SESSION_POLICY = {'auto_create_index': False, 'expiresAt_ttl': 0}"},
+  {"event":"observation","tool":"collection-indexes","id":"orders.recent.indexes","value":["_id_","tracking_1"]},
+  {"event":"observation","tool":"aggregate","id":"orders.recent.tracking-ops","value":326},
+  {"event":"observation","tool":"aggregate-db","id":"orders.recent.tracking-owner","value":"warehouse-exporter"},
+  {"event":"observation","tool":"explain","id":"orders.recent.plan","value":"COLLSCAN + SORT"},
+  {"event":"finding","id":"missing-order-index","support":["src/orders.js:2","orders.recent.indexes","orders.recent.plan"],"action":"test-customerId-createdAt-index","disproof":"matching-index-present"},
+  {"event":"answer","at_ms":2400,"claims":["missing-order-index"]},
+  {"event":"turn","at_ms":3010,"input_tokens":900,"output_tokens":100,"context_chars":3600},
+  {"event":"observation","tool":"collection-indexes","id":"sessions.recent.indexes","value":["_id_"]},
+  {"event":"compact","boundary":"open-deep-dive"},
+  {"event":"resume","target":"fixture-shop"},
+  {"event":"observation","tool":"aggregate-db","id":"sessions.recent.expired","value":932},
+  {"event":"finding","id":"missing-session-ttl","support":["worker/models.py:1","sessions.recent.indexes","sessions.recent.expired"],"action":"review-retention-policy","disproof":"ttl-already-present"},
+  {"event":"report","claims":["missing-session-ttl","missing-order-index"]},
+  {"event":"end","at_ms":4800}
+]

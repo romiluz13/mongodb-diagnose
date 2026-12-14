@@ -1,0 +1,34 @@
+name: Portable evaluation
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v7
+      - run: python3 -IB -m unittest discover -s tests
+      - run: python3 -IB eval-harness/test_eval_harness.py
+      - run: python3 -IB eval-harness/check-split.py
+      - run: python3 -IB eval-harness/run.py --plan
+      - run: python3 -IB eval-harness/run.py --offline
+      - name: Missing native evidence must not pass
+        run: |
+          rc=0
+          python3 -IB eval-harness/run.py --compare "$RUNNER_TEMP/no-native-runs" || rc=$?
+          test "$rc" = 2
+      - name: Runtime statement coverage above 80% (including subprocesses)
+        run: uv run --isolated --no-project --python "$(which python3)" --with coverage==7.18.0 python -IB eval-harness/runtime_coverage.py
