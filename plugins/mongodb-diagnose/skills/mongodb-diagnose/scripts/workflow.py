@@ -132,6 +132,7 @@ def public_versions(ctx):
     for product, info in ctx.get("versions", {}).items():
         for key in ("latest_stable", "latest_compatible", "source"):
             data[f"{product}.{key}"] = info[key]
+        data[f"{product}.compatible_source"] = info.get("compatible_source", "unknown")
     data["inventory"] = ctx["inventory_digest"]
     data["bundle"] = ctx["config"].get("bundle_digest", "unknown")
     return data
@@ -333,7 +334,13 @@ def command(root, pin, argv):
         return canonical(route(ctx))
     if argv == ["compare"]:
         data = proposal(root, "comparison.json")
-        return canonical(diagnostics.compare(data["current"], data["previous"]))
+        check(isinstance(data, dict) and data.keys() <= {"current", "previous"}, "Invalid comparison record")
+        target = ctx.get("config", {}).get("target")
+        result = diagnostics.compare(data.get("current"), data.get("previous"))
+        if not target or any(isinstance(row, dict) and row.get("target") != target for row in data.values()):
+            result.update(comparable=False, quality="not-comparable", deltas={})
+            result["reasons"].append("Both windows must refer to the configured deployment.")
+        return canonical(result)
     if argv == ["versions"] or op == "fetch" and len(args) == 1:
         check(ctx.get("config"), "Configure a scope before public lookups")
         return _research(root, state, op, args)

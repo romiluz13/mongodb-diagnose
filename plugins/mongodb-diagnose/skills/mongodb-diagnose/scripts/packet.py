@@ -15,7 +15,7 @@ import re
 import sys
 
 
-INVENTORY_SHA256 = "130d6290411c7e6bc3721777bba4fffb1d2129cebd2612f6a95f5928c518a74e"
+INVENTORY_SHA256 = "d024a91601ab8c9ad52c0ed95e428199c6c03b388b7b61429cf5cf6bd62fcb3b"
 MANIFEST = "scripts/MANIFEST.sha256"
 LOADER = "scripts/packet.py"
 LAUNCHERS = {"scripts/diag.py", "scripts/hook.py"}

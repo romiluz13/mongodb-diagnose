@@ -110,6 +110,32 @@ class Trace(Invocation):
         self.call("validate", "--phase", "0")
         self.call("phase", "1", "birch")
 
+    def test_comparison_requires_both_windows_on_the_selected_target(self):
+        from test_diagnostics import previous, sample
+
+        self.ready()
+        target = self.scope["target"]
+        current = sample(target=target)
+        prior = previous(target=target)
+        for invalid in ({"current": current}, {"previous": prior}, {"current": sample(), "previous": previous()}):
+            with self.subTest(fields=list(invalid)):
+                self.put("comparison.json", invalid)
+                result = json.loads(self.command("compare"))
+                self.assertEqual(result["quality"], "not-comparable")
+                self.assertEqual(result["deltas"], {})
+                self.assertTrue(result["reasons"])
+        self.put("comparison.json", {"current": current, "previous": prior})
+        self.assertTrue(json.loads(self.command("compare"))["comparable"])
+        self.put("comparison.json", [])
+        with self.assertRaises(ValueError):
+            self.call("compare")
+
+    def test_compatible_release_keeps_its_own_source(self):
+        info = {**VERSION["mcp"], "source": "D-1", "compatible_source": "D-3"}
+        public = workflow.public_versions({"config": {}, "inventory_digest": "a"*64, "versions": {"mcp": info}})
+        self.assertEqual(public["mcp.source"], "D-1")
+        self.assertEqual(public["mcp.compatible_source"], "D-3")
+
     def test_full_report_replay_and_seal(self):
         self.ready()
         self.assertIn("mongodb-query-optimizer", self.call("workflow"))

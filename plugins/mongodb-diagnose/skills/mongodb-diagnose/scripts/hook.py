@@ -7,7 +7,7 @@ import sys
 import types
 from pathlib import Path
 
-PACKET_SHA256 = "880f93d5772c61d1bf10cca94e71058afd4f98e920c7dc974fc74d10bc9b1ff4"
+PACKET_SHA256 = "02cc93c979613700a89547f917d629e250ff4925cf25a6802f23ce34a78f798c"
 
 
 def handle(event):
