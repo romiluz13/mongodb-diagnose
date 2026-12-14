@@ -13,7 +13,7 @@ Enable this optional reminder in a trusted project where you run `$mongodb-diagn
            "hooks": [
              {
                "type": "command",
-               "command": "printf '%s\\n' 'If this session is continuing an open mongodb-diagnose run, identify its RUN folder. Before any deployment call, run python3 -I RUN/tools/diag.py status. Read RUN/tools/skill/SKILL.md, RUN/tools/skill/references/shell-and-recording.md, and the active phase reference from status. If no recovery is pending, run python3 -I RUN/tools/diag.py resume --begin. Follow the checklist and finish the target identity check before normal work. Ask the human to identify the run if its path is unclear.'"
+               "command": "printf '%s\\n' 'For an open mongodb-diagnose run: hold deployment calls. Locate RUN or ask its operator. Run python3 -I RUN/tools/diag.py status. If clear, use resume --begin. Read the brief and active phase only. Run resume when pending and follow identity instructions. Codex reminders cannot certify calls or approval. Never repeat uncertain requests. Without verified receipts, deliver a partial offline assessment only.'"
              }
            ]
          }

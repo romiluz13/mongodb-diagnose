@@ -8,6 +8,7 @@ import shlex
 import time
 
 import journal
+import packet
 import policy
 import receipts
 import recovery
@@ -19,6 +20,7 @@ SCRIPT = Path(__file__).parent
 SOURCE = SCRIPT / "diag.py"
 INVOCATION = re.compile(r"^/(?:mongodb-diagnose:)?mongodb-diagnose(?:\s|$)")
 WRITABLE = {
+    "specialists.json",
     "scope.json",
     "inventory.json",
     "comparison.json",
@@ -82,7 +84,8 @@ def files(root, cwd, tool, args, ctx):
     check(isinstance(supplied, str) and supplied, "An explicit scoped file is required")
     path = cwd / supplied
     check(
-        path.resolve() == path and (not path.exists() or path.is_file() and path.stat().st_nlink == 1)
+        path.resolve() == path
+        and (not path.exists() or path.is_file() and path.stat().st_nlink == 1)
         and not any(part.lower() in PRIVATE or part.lower().startswith(".env") for part in path.parts),
         "Unconfirmed or private file",
     )
@@ -108,8 +111,10 @@ def files(root, cwd, tool, args, ctx):
     roots = list(local_roots(root, ctx["config"].get("app_roots", []))) if ctx.get("approved") else []
     check(
         path.is_relative_to(SCRIPT.parent)
-        or (not path.is_relative_to(root.parent) and any(path.is_relative_to(p)
-            and source_map.eligible(path.relative_to(p).as_posix()) for p in roots)),
+        or (
+            not path.is_relative_to(root.parent)
+            and any(path.is_relative_to(p) and source_map.eligible(path.relative_to(p).as_posix()) for p in roots)
+        ),
         "Outside confirmed application folders",
     )
 
@@ -155,7 +160,9 @@ def admission(state, root, tool, args):
         },
     )
     check(cost != "probe" or probe, "An exact operator grant is required")
-    check(not ctx.get("stopped") or cost in ("identity","research"), "Deployment work held after an uncertain result")
+    check(
+        not ctx.get("stopped") or cost in ("identity", "research"), "Deployment work held after an uncertain result"
+    )
     return name, fp, cost
 
 
@@ -164,15 +171,11 @@ def dispatch_call(root, state, event):
     uid = match(event.get("tool_use_id"))
     ctx = state["context"].copy()
     if ctx.get("stats_epoch") != state["generation"]:
-        ctx.pop("stats",None)
+        ctx.pop("stats", None)
     if event["hook_event_name"] == "PreToolUse":
         name, fp, cost = admission(state, root, tool, args)
         key = next(
-            (
-                a["id"]
-                for a in state["attempts"].values()
-                if a["status"] == "planned" and a["fingerprint"] == fp
-            ),
+            (a["id"] for a in state["attempts"].values() if a["status"] == "planned" and a["fingerprint"] == fp),
             "A" + str(state["seq"] + 1),
         )
         if cost == "probe":
@@ -276,6 +279,8 @@ def dispatch(event, pin):
     state = journal.load(root) if root else None
     if state:
         check(state["run_id"] == session["id"] and state["packet"] == pin, "Session binding mismatch")
+        if not state["closed"] and name == "PreToolUse":
+            packet.verify(root, pin)
     if name == "UserPromptSubmit":
         return
     if installing:

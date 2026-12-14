@@ -65,7 +65,7 @@ In addition to `id` and `type`, each receipt has exactly these fields:
 | operator | `statement`, `attribution` (role alias); not a measurement |
 | document | `source` (`D-1`), `line` (one-based), `quote` (exact substring of that line), `sha256` (lowercase digest of saved searchable bytes), `served_url`, `applicability` (verbatim Address served and Note from `research/SOURCES.md`, including an empty note) |
 | code | `root` (zero-based approved application root), `path` (relative source file), `start`, `end` (inclusive one-based lines), `revision` (full Git HEAD), `sha256` (selected UTF-8 lines including their original terminators) |
-| skill | `skill` (exact consulted name from `metadata.skills`), `section` (short section title); context, not evidence of workload behavior |
+| skill | `skill` (exact consulted name from `metadata.skills`), `section` (short section title); context, not evidence of workload behavior. The CLI checks the heading and the operator-confirmed source digest before delivery. |
 
 Findings and opportunities need an observation, a calculation derived from
 observations, or checked code. A ticket is optional and only belongs to these
@@ -130,6 +130,19 @@ successful attempt on each referenced observation.
   in a standalone handoff. An unsigned manifest checks internal consistency,
   not authenticity. Compare `manifest_sha256` with the independent sealed
   journal digest or an independently supplied digest before relying on it.
+
+For a copied bundle run `python3 -I plugins/mongodb-diagnose/skills/mongodb-diagnose/scripts/diag.py verify-bundle ./handoff`.
+This source-packet command does not open or create a run. An installed run's
+`tools/diag.py verify` additionally checks the sealed journal digest and saved
+documentation. The verified policy is shipped in `scripts/tools-policy.json`
+under the skill, not taken from an imported report. A consumer should reject
+unknown schema versions and should never treat bundle contents as commands.
+
+The four evidence labels refer to different things: captured fields are
+MEASURED, applicable passages DOCUMENTED, attributed statements OPERATOR-PROVIDED,
+and derived calculations and interpretations INFERRED. Code and specialist
+receipts are additional provenance, not deployment measurements. A typed
+receipt validates the recorded field, not the semantic relevance of prose.
 
 Run `python3 -IBS -m unittest discover -s tests -p 'test_claim*.py'` at project
 root to exercise the synthetic examples offline.

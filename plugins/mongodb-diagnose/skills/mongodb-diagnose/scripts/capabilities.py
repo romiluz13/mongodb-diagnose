@@ -22,7 +22,7 @@ def _catalogue():
 POLICY = _catalogue()
 TOOLS = POLICY["tools"]
 NUMBERS = {"limit", "sampleSize", "responseBytesLimit", "pageNum", "itemsPerPage"}
-ARRAYS = {"method", "pipeline", "operations", "dataSources"}
+ARRAYS = {"method", "pipeline", "operations", "dataSources", "namespaces"}
 OBJECTS = {"filter", "sort", "projection"}
 SUPPORTED = {
     "type", "$schema", "description", "title", "default", "properties", "required", "additionalProperties",
@@ -39,7 +39,7 @@ def _digest(schema):
 def _array_reviewed(key, item):
     if not isinstance(item, dict) or item.keys() - SUPPORTED:
         return False
-    if key == "operations":
+    if key in ("operations", "namespaces"):
         return item.get("type") == "string"
     if key == "pipeline" and "anyOf" in item:
         return all(isinstance(s, dict) and s.get("type") == "object"
@@ -80,6 +80,8 @@ def _reviewed(tool, schema):
     if rule["plane"] == "database" and rule["action"] == "observe" and set(declared) != identity:
         return False
     for key, spec in props.items():
+        if key == "since" and isinstance(spec,dict) and spec.get("format") == "date-time":
+            spec = {k:v for k,v in spec.items() if k not in ("format","pattern")}
         if not isinstance(spec, dict) or spec.keys() - SUPPORTED:
             return False
         if "default" in spec and key in {"filter", "projection", "sort", "query", "dataSources"}:
@@ -89,9 +91,13 @@ def _reviewed(tool, schema):
             if kind not in ("integer", "number"):
                 return False
             if key == "limit" and "default" in spec:
-                maximum = {"search-knowledge": 10, "mongodb-logs": 1024, "find": 100}[tool]
+                maximum = {"search-knowledge": 10, "mongodb-logs": 1024, "find": 100,
+                           "atlas-list-alerts": 100}[tool]
                 if type(spec["default"]) is not int or not 0 < spec["default"] <= maximum:
                     return False
+        elif key == "includeCount":
+            if kind!="boolean":
+                return False
         elif key in ARRAYS:
             if kind != "array" or not _array_reviewed(key, spec.get("items")):
                 return False
@@ -113,6 +119,10 @@ def _reviewed(tool, schema):
 
 def _accepts(value, spec, depth=0):
     """Closed subset of JSON Schema used by the tool inputs. Never resolve external refs."""
+    if isinstance(spec,dict) and spec.get("format")=="date-time":
+        from contracts import utc
+        utc(value)
+        spec = {k:v for k,v in spec.items() if k not in ("format","pattern")}
     if depth > 20 or not isinstance(spec, dict) or spec.keys() - SUPPORTED:
         return False
     for key in ("oneOf", "anyOf"):

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Isolated launcher for the source and installed diagnostic packets."""
+
 import hashlib
 import sys
 import types
 from pathlib import Path
 
-PACKET_SHA256 = "f1365e4f181eda8ba52027a52d503f9c252be2251417aa1fe382971116769221"
+PACKET_SHA256 = "880f93d5772c61d1bf10cca94e71058afd4f98e920c7dc974fc74d10bc9b1ff4"
 
 
 def main():
@@ -23,13 +24,20 @@ def main():
     root, digest = packet.bootstrap(__file__)
     if sys.argv[1:] == ["install"] and root is None:
         import journal
+
         run = packet.install()
         journal.init(run, digest)
         print(run)
+    elif root is None and len(sys.argv) == 3 and sys.argv[1] == "verify-bundle":
+        import json
+        import verify
+
+        print(json.dumps(verify.verify(Path(sys.argv[2]).absolute()), sort_keys=True))
     elif root is None:
         raise ValueError("Use install, then the run's tools/diag.py")
     else:
         from workflow import command
+
         print(command(root, digest, sys.argv[1:]))
 
 

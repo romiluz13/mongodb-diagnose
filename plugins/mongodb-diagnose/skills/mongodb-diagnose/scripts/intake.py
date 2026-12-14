@@ -28,6 +28,7 @@ SCOPE = {
     "installed",
     "app_roots",
     "skills",
+    "skill_sources",
     "project",
     "cluster",
     "tier",
@@ -104,6 +105,16 @@ def local_roots(root, paths):
         yield str(folder)
 
 
+def specialist_text(path, name):
+    """Only operator-confirmed local specialist bodies, never arbitrary folder searches."""
+    folder = Path(path)
+    check(
+        folder.is_absolute() and folder.name == name and folder.resolve() == folder,
+        "Expected an installed specialist directory",
+    )
+    return read(folder, "SKILL.md", 256_000).decode("utf-8")
+
+
 def configure(root, state):
     """Freeze scope during preflight. A different connection means a new run."""
     old = state["context"]
@@ -127,7 +138,18 @@ def configure(root, state):
     check(dbs and all(name.partition(".")[0] in dbs for name in ns), "Confirm all databases")
     strings(config, "members", MEMBER)
     strings(config, "signals")
-    strings(config, "skills", r"mongodb(?:-[a-z-]+)?")
+    skills = strings(config, "skills", r"mongodb(?:-[a-z-]+)?")
+    sources = config.get("skill_sources", {})
+    check(isinstance(sources, dict) and set(sources) <= set(skills), "Unknown specialist")
+    for name, source in sources.items():
+        check(
+            isinstance(source, dict)
+            and set(source) == {"directory", "sha256"}
+            and isinstance(source["directory"], str)
+            and source["directory"].isprintable(),
+            "Invalid specialist location",
+        )
+        match(source["sha256"], r"[a-f0-9]{64}")
     strings(config, "reviewed_siblings", RUN)
     list(local_roots(root, strings(config, "app_roots")))
     if config.get("atlas"):
@@ -233,6 +255,9 @@ def authorize(root, state):
     reply = f"confirm read-only {config['target']} {nonce}"
     print("Only proceed after independently confirming a read-only channel and the deployment alias.")
     check(input(f"Type {reply} to confirm: ") == reply, "Approval declined")
+    for name, source in config.get("skill_sources", {}).items():
+        body = specialist_text(source["directory"], name)
+        check(hashlib.sha256(body.encode()).hexdigest() == source["sha256"], "Specialist digest changed")
     change = dict(
         ctx,
         approved=True,

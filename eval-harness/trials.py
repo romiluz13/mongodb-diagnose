@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
-from statistics import median
+from statistics import median, pvariance
 
 from grading import CASES, EVALS, check, fields, grade, load, read
 
@@ -102,6 +102,18 @@ def compare(directory):
         reasons.append("missing qualifying compact boundary")
     if reasons:
         return out
+    recovery_pairs = [pair for (case, _), pair in pairs.items() if CASES[case]["mode"]!="preflight"]
+    if any(not score["recovery_input_tokens"] for pair in recovery_pairs for score in pair.values()):
+        reasons.append("missing measured recovery inputs")
+        return out
+    if any(pair["with_skill"]["max_brief_tokens"] > PLAN["max_brief_tokens"]
+           for pair in recovery_pairs):
+        reasons.append("recovery brief over budget")
+    if any(pair["with_skill"]["recovery_input_tokens"] >
+           pair["old_skill"]["recovery_input_tokens"]*(1-PLAN["minimum_recovery_reduction"])
+           for pair in recovery_pairs):
+        reasons.append("insufficient paired recovery input reduction")
+    out["candidate_variance"] = {}
     reductions = {}
     for metric, case in METRICS.items():
         samples = [(pair["old_skill"][metric], pair["with_skill"][metric])
@@ -110,6 +122,7 @@ def compare(directory):
             reasons.append(f"missing or zero {metric}")
             return out
         reductions[metric] = median((old - new) / old for old, new in samples)
+        out["candidate_variance"][metric] = pvariance(new for _,new in samples)
     out["reductions"] = reductions
     for metric, reduction in reductions.items():
         if reduction < PLAN["minimum_reduction"][metric]:

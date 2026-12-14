@@ -1,6 +1,6 @@
 # Operator guide
 
-Start explicitly from a trusted application checkout with Python 3.11+, POSIX file locking, curl,
+Start explicitly from a trusted application checkout with Python 3.11+, POSIX file locking, HTTPS support,
 and the MongoDB MCP server already set up with read-only access and least privilege. The skill
 does not need your connection string. Never paste it. Review the packet and the host guarantees
 in `references/harnesses.md`. The private local run directory contains sensitive operational metadata.

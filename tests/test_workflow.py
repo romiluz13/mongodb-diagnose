@@ -1,6 +1,7 @@
 """Offline, packet-backed integration tests. No application, network or database."""
 
 import json
+from hashlib import sha256
 import sys
 import unittest
 from unittest.mock import patch
@@ -179,7 +180,13 @@ class Trace(Invocation):
         result = json.loads(self.command("validate"))
         self.assertEqual(result, json.loads(self.command("verify")))
         self.assertEqual(result, verify.verify(self.root / "handoff"))
+        self.cli = self.source
+        self.assertEqual(result, json.loads(self.command("verify-bundle", str(self.root / "handoff"))))
+        self.cli = self.root / "tools/diag.py"
         self.assertIn("25 documents", (self.root / "REPORT.md").read_text())
+        self.assertIn("MEASURED", (self.root / "REPORT.md").read_text())
+        self.assertIn("INFERRED", (self.root / "BRIEF.md").read_text())
+        self.assertIn("Mapped relevant observations", (self.root / "REPORT.md").read_text())
         self.pre(PREFIX + "create-index")
         self.pre("Write", {"file_path": str(self.root / "REPORT.md")})
         self.command("step", "late", ok=False)
@@ -223,52 +230,104 @@ class Trace(Invocation):
         with self.assertRaises(ValueError):
             self.approve()
 
-    def test_scoped_code_discovery_and_receipt(self):
-        self.command("sources","0",ok=False)
+    def test_tampered_installed_packet_holds_mcp(self):
         self.ready()
-        (self.project/".git").mkdir()
-        (self.project/".git/HEAD").write_text("a"*40)
-        (self.project/".env").write_text("never")
-        (self.project/"client.py").write_text("client.find()\\n")
-        (self.project/"private.py").symlink_to(self.project/".env")
-        self.assertEqual(json.loads(self.call("sources","0"))["paths"],["client.py"])
-        location=json.loads(self.call("location","0","client.py","1","1"))
-        self.assertEqual(location["revision"],"a"*40)
-        self.assertNotIn("find",str(location))
-        for path in (".env","private.py","mongodb-diagnostics/notes.md","../file"):
+        installed = self.root / "tools/skill/scripts/receipts.py"
+        installed.chmod(0o600)
+        installed.write_text("not the verified collector")
+        self.pre(PREFIX + "aggregate", STATS)
+
+    def test_signed_off_skill_section_is_verified_not_merely_listed(self):
+        name = "mongodb-query-optimizer"
+        directory = self.project / name
+        directory.mkdir()
+        path = directory / "SKILL.md"
+        path.write_text("# Plans\n## Index selection\n")
+        self.scope.update(
+            skills=[name],
+            skill_sources={name: {"directory": str(directory), "sha256": sha256(path.read_bytes()).hexdigest()}},
+        )
+        self.ready()
+        ctx = self.state()["context"]
+        draft = {"receipts": [{"type": "skill", "skill": name, "section": "Index selection"}]}
+        with self.assertRaises(ValueError):
+            workflow.specialist_coverage(self.root, ctx, draft, False)
+        self.put("specialists.json", {name: "Retain externally used index"})
+        result = workflow.specialist_coverage(self.root, ctx, draft, False)
+        self.assertIn("Section verified", result[name])
+        path.write_text("# Changed rules\n")
+        with self.assertRaises(ValueError):
+            workflow.specialist_coverage(self.root, ctx, draft, True)
+
+    def test_stale_sampling_stats_do_not_survive_compaction(self):
+        self.ready()
+        self.dispatch("aggregate", STATS, {"documents": [{"ns": "shop.orders", "storageStats": CAT}], "count": 1})
+        self.assertIn("shop.orders", self.state()["context"]["stats"])
+        self.call("resume", "--begin")
+        self.call("resume")
+        self.dispatch("aggregate-db", IDENTITY, {"documents": [{"host": "db:27017"}]})
+        self.call("identity")
+        self.assertFalse(self.state()["context"].get("stats"))
+
+    def test_no_unauthorized_probe_after_context_break(self):
+        self.ready()
+        self.put(
+            "request.json", {"tool": "explain", "arguments": PLAN, "decision": "test latency", "cost": "full scan"}
+        )
+        self.call("probe", "first")
+        self.approve()
+        self.call("resume", "--begin")
+        self.call("resume")
+        self.dispatch("aggregate-db", IDENTITY, {"documents": [{"host": "db:27017"}]})
+        self.call("identity")
+        self.pre(PREFIX + "explain", PLAN)
+
+    def test_scoped_code_discovery_and_receipt(self):
+        self.command("sources", "0", ok=False)
+        self.ready()
+        (self.project / ".git").mkdir()
+        (self.project / ".git/HEAD").write_text("a" * 40)
+        (self.project / ".env").write_text("never")
+        (self.project / "client.py").write_text("client.find()\\n")
+        (self.project / "private.py").symlink_to(self.project / ".env")
+        self.assertEqual(json.loads(self.call("sources", "0"))["paths"], ["client.py"])
+        location = json.loads(self.call("location", "0", "client.py", "1", "1"))
+        self.assertEqual(location["revision"], "a" * 40)
+        self.assertNotIn("find", str(location))
+        for path in (".env", "private.py", "mongodb-diagnostics/notes.md", "../file"):
             with self.assertRaises(ValueError):
-                self.call("location","0",path,"1","1")
+                self.call("location", "0", path, "1", "1")
 
     def test_changed_application_cannot_be_read_by_default(self):
         self.ready()
-        self.pre("Grep",{"path":str(self.project)})
-        self.pre("Read",{"file_path":str(self.project/".env.test")})
-        (self.project/"file.py").write_text("print(1)")
-        self.pre("Read",{"file_path":str(self.project/"file.py")},denied=False)
-        self.pre("Read",{"file_path":str(self.project/"../top.py")})
+        self.pre("Grep", {"path": str(self.project)})
+        self.pre("Read", {"file_path": str(self.project / ".env.test")})
+        (self.project / "file.py").write_text("print(1)")
+        self.pre("Read", {"file_path": str(self.project / "file.py")}, denied=False)
+        self.pre("Read", {"file_path": str(self.project / "../top.py")})
 
     def test_unknown_response_holds_work_but_not_delivery(self):
         self.ready()
-        self.dispatch("aggregate",STATS,{},tool_response={"content":[]})
-        self.pre(PREFIX+"aggregate",STATS)
-        self.command("step","more",ok=False)
-        self.put("dispositions.json",{"explain":"Deferred: incomplete observation"})
-        self.put("draft.json",{"schema":2,"receipts":[],"claims":[]})
-        self.assertEqual(json.loads(self.call("validate","--partial"))["readiness"],"partial")
+        self.dispatch("aggregate", STATS, {}, tool_response={"content": []})
+        self.pre(PREFIX + "aggregate", STATS)
+        self.command("step", "more", ok=False)
+        self.put("dispositions.json", {"explain": "Deferred: incomplete observation"})
+        self.put("draft.json", {"schema": 2, "receipts": [], "claims": []})
+        self.assertEqual(json.loads(self.call("validate", "--partial"))["readiness"], "partial")
 
     def test_budget_and_phase_constraints_survive_new_generation(self):
         self.ready()
-        self.put("request.json",{"tool":"aggregate","arguments":STATS})
-        self.call("plan","Aplanned")
-        self.command("step","unresolved",ok=False)
-        self.call("cancel","Aplanned")
-        self.call("step","reconciled")
-        self.put("assessment.json",{"1":{"result":"failed","basis":"Missing repository"}})
-        self.call("validate","--phase","1")
-        self.assertEqual(self.state()["context"]["gates"]["1"],"failed")
-        self.call("resume","--begin")
+        self.put("request.json", {"tool": "aggregate", "arguments": STATS})
+        self.call("plan", "Aplanned")
+        self.command("step", "unresolved", ok=False)
+        self.call("cancel", "Aplanned")
+        self.call("step", "reconciled")
+        self.put("assessment.json", {"1": {"result": "failed", "basis": "Missing repository"}})
+        self.call("validate", "--phase", "1")
+        self.assertEqual(self.state()["context"]["gates"]["1"], "failed")
+        self.call("resume", "--begin")
         with self.assertRaises(ValueError):
-            self.call("resume","--begin")
+            self.call("resume", "--begin")
 
     def test_mismatch_is_held(self):
         self.configure()
@@ -310,9 +369,7 @@ class Trace(Invocation):
         self.put("dispositions.json", {"aggregate": "Use later", "explain": "Phase 2 on every database"})
         with self.assertRaises(ValueError):
             self.call("validate", "--partial")
-        self.put(
-            "dispositions.json", {"aggregate": "Deferred: no workload trace", "explain": "Deferred: no shape"}
-        )
+        self.put("dispositions.json", {"aggregate": "Deferred: no workload trace", "explain": "Deferred: no shape"})
         self.put("draft.json", {"schema": 2, "receipts": [], "claims": []})
         self.assertEqual(json.loads(self.call("validate", "--partial"))["readiness"], "partial")
 
@@ -321,6 +378,16 @@ class Trace(Invocation):
         self.put("inventory.json", [{"tools": []}])
         self.pre(PREFIX + "aggregate", STATS)
         self.command("configure", ok=False)
+
+    def test_private_paths_never_become_public_research_queries(self):
+        self.ready()
+        with patch("research.fetch") as lookup:
+            with self.assertRaises(ValueError):
+                self.call("fetch", "https://www.mongodb.com/docs/shop/orders/")
+            lookup.assert_not_called()
+            lookup.return_value = "D-1 saved"
+            self.assertEqual(self.call("fetch", "https://www.mongodb.com/docs/manual/indexes/"), "D-1 saved")
+            self.assertEqual(self.state()["attempts"][next(reversed(self.state()["attempts"]))]["cost"], "research")
 
     def test_operator_declines_and_legacy_inspection(self):
         self.configure()

@@ -1,6 +1,6 @@
 # Host and setup boundaries
 
-Python 3.11+, POSIX file locking and curl for public docs. Use Linux or macOS. Native Windows is
+Python 3.11+, POSIX file locking and system HTTPS trust for public docs. Use Linux or macOS. Native Windows is
 not qualified. Set up MongoDB's official plugin separately. Configure the server read-only and a
 least-privilege database principal outside the assistant. Do not inspect credential files or
 change environment settings during diagnosis. For setup or version gaps load mongodb-mcp-setup

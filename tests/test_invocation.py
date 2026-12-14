@@ -88,6 +88,16 @@ class Invocation(unittest.TestCase):
 
 
 class Lifecycle(Invocation):
+    def test_recovery_static_read_budget_and_no_inline_policy_repetition(self):
+        refs = SRC.parent / "references"
+        baseline = json.loads((REPO / "evals/baseline.json").read_text())["phase_3_characters"]
+        fixed = sum(
+            len(path.read_text())
+            for path in (SRC.parent / "SKILL.md", refs / "shell-and-recording.md", refs / "phase-3-deep-dives.md")
+        )
+        self.install(False)
+        self.assertLessEqual(fixed + max(2000, len(self.command("status"))), baseline // 2)
+
     def test_explicit_invocation_before_install_and_session_isolation(self):
         self.pre(PREFIX + "create-index", denied=False)
         self.invoke()

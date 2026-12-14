@@ -107,7 +107,9 @@ def _release(text, expected_tag=None):
 
 def _current(text):
     """Require one unambiguous current label on the server release-notes index."""
-    candidates = set()
+    candidates = set(re.findall(
+        r"^## Current Stable Release[ \t]*\r?\n\s*\((" + SERIES + r")-series\)[ \t]*$",
+        text.replace("*",""), re.MULTILINE | re.IGNORECASE))
     label = r"(?:current(?: stable| major)?(?: release| version)?|latest (?:stable|GA)(?: release)?)"
     for line in text.splitlines():
         if not re.search(label, line, re.IGNORECASE):

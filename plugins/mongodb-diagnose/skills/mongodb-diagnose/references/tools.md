@@ -65,7 +65,7 @@ For `find`, specify a positive integer limit up to 100 and an inclusion projecti
 | `atlas-list-projects` | atlas | Operator only: cross-project resolution is outside the confirmed project. |
 | `atlas-list-clusters` | atlas | Confirm cluster membership in the approved project. Do not follow unrelated clusters. |
 | `atlas-inspect-cluster` | atlas | Compare configured topology with observations; never infer running state. |
-| `atlas-get-performance-advisor` | atlas | M10+ only. Choose suggestedIndexes, dropIndexSuggestions, schemaSuggestions or, with query-text permission, slowQueryLogs. |
+| `atlas-get-performance-advisor` | atlas | M10+ only. Choose suggestedIndexes, dropIndexSuggestions, schemaSuggestions or, with query-text permission, scoped slowQueryLogs. |
 | `atlas-list-alerts` | atlas | Record OPEN, TRACKING or CLOSED and retain page coverage and time range. |
 | `atlas-inspect-access-list` | atlas | Summarize network categories and counts only. |
 | `atlas-list-db-users` | atlas | Summarize categories, not identities. A listing does not prove the active principal. |

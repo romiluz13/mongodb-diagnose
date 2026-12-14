@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Claude command hook: load only the exact runtime shipped with this entry."""
+
 import hashlib
 import json
 import sys
 import types
 from pathlib import Path
 
-PACKET_SHA256 = "f1365e4f181eda8ba52027a52d503f9c252be2251417aa1fe382971116769221"
+PACKET_SHA256 = "880f93d5772c61d1bf10cca94e71058afd4f98e920c7dc974fc74d10bc9b1ff4"
 
 
 def handle(event):
@@ -22,6 +23,7 @@ def handle(event):
     exec(compile(data, str(loader), "exec"), vars(packet))
     _, digest = packet.bootstrap(__file__)
     from host import dispatch
+
     return dispatch(event, digest)
 
 
@@ -34,8 +36,12 @@ if __name__ == "__main__":
         if not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse":
             print("Cannot verify diagnostic state; hold deployment work.", file=sys.stderr)
             sys.exit(2)
-        answer = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                  "permissionDecision": "deny",
-                  "permissionDecisionReason": "Diagnostic policy or packet check failed."}}
+        answer = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "Diagnostic policy or packet check failed.",
+            }
+        }
     if answer:
         print(json.dumps(answer))

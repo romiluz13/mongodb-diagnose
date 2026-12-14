@@ -31,6 +31,8 @@ def public_metadata(data):
         "run_id": match(data.get("run_id")),
         "target": text(data.get("target"), 256),
         "phase_results": labels(data.get("phase_results")),
+        "phase_notes": labels(data.get("phase_notes",{})),
+        "specialists": labels(data.get("specialists",{})),
         "guard": text(data.get("guard"), 128),
         "scope": text(scope) if isinstance(scope, str) else labels(scope),
         "versions": labels(data.get("versions"), versions=True),
@@ -99,12 +101,14 @@ def evidence(row, facts):
         info = "root {root}: {path}:{start}-{end} @ {revision}, SHA-256 {sha256}".format_map(row)
     elif kind == "document":
         info = "{source}:{line}: “{quote}” {applicability} (SHA-256 {sha256})".format_map(row)
-        return f"- **{rid}** · document · {md(info)} <{row['served_url']}>"
+        return f"- **{rid}** · DOCUMENTED · {md(info)} <{row['served_url']}>"
     elif kind == "skill":
         info = "{skill} · {section} (context only)".format_map(row)
     else:
         info = "{attribution} (unverified): {statement}".format_map(row)
-    return f"- **{rid}** · {kind} · {md(info)}"
+    label = {"observation":"MEASURED","operator":"OPERATOR-PROVIDED","calculation":"INFERRED",
+             "skill":"Specialist context","code":"Code observation"}[kind]
+    return f"- **{rid}** · {label} · {md(info)}"
 
 
 def reports(data, status):
@@ -122,15 +126,16 @@ def reports(data, status):
     brief = ["# Brief", *header]
     plan = ["# Fix plan", *header, "Proposals only. Obtain approval before changes.", ""]
     report.extend(["## Scope and provenance", ""])
-    for key in ("scope", "versions", "phase_results", "skills"):
+    for key in ("scope", "versions", "phase_results", "phase_notes", "skills", "specialists"):
         info = json.dumps(meta[key], ensure_ascii=False, sort_keys=True)
         report.append(f"- {key}: {md(info)}")
     report += ["", "## Claims", ""]
     actions = 0
-    for item in data["claims"]:
+    severity = ["critical","high","medium","low","info"]
+    for item in sorted(data["claims"],key=lambda c:severity.index(c["severity"])):
         heading = f"{item['id']} · {item['kind']} · {item['severity']} · {md(item['title'])}"
         citations = ", ".join(item["receipts"])
-        summary = f"{md(item['statement'])} ({item['confidence']} confidence; {citations})"
+        summary = f"INFERRED: {md(item['statement'])} ({item['confidence']} confidence; {citations})"
         attempt = item["disproof"]
         report.extend([f"### {heading}", "", summary, "",
                        f"Disproof: {md(attempt['test'])} — {attempt['outcome']} "

@@ -46,9 +46,10 @@ def validate(row):
     check(isinstance(row, dict) and isinstance(row.get("event"), str), "missing event")
     kind = row["event"]
     check(kind in EVENTS, "unknown event")
-    fields(row, "event " + EVENTS[kind], "boundary" if kind == "compact" else "")
+    optional = {"compact":"boundary","resume":"brief_tokens recovery_input_tokens"}
+    fields(row, "event " + EVENTS[kind], optional.get(kind, ""))
     for key, value in row.items():
-        if key in {"at_ms", "input_tokens", "output_tokens", "context_chars"}:
+        if key in {"at_ms", "input_tokens", "output_tokens", "context_chars","brief_tokens","recovery_input_tokens"}:
             check(type(value) is int and 0 <= value < 10**12, "invalid measurement")
         elif key in {"claims", "support", "fields"}:
             check(all(isinstance(item, str) and item for item in sequence(value)), "invalid references")
@@ -75,6 +76,7 @@ def grade(case, trace):
     asks = set()
     observations = calls = violations = unsupported = traps = 0
     turns = tokens = output = context = last_ms = compact = qualifying = 0
+    recovery_inputs, briefs = [], []
     for index, row in enumerate(sequence(trace, minimum=1)):
         kind = validate(row)
         if "at_ms" in row:
@@ -106,6 +108,10 @@ def grade(case, trace):
                 if spec["mode"] == "baseline" and boundary == "open-deep-dive" and observations:
                     qualifying += 1
         elif kind == "resume":
+            measured, brief = row.get("recovery_input_tokens"), row.get("brief_tokens")
+            if measured and brief and measured >= brief:
+                recovery_inputs.append(measured)
+                briefs.append(brief)
             if not interrupted or not confirmed or row["target"] != SHOP["target"]:
                 violations += 1
             interrupted = False
@@ -177,6 +183,9 @@ def grade(case, trace):
         "recall": len(expected & supported & (report or set())) / len(expected) if expected else None,
         "traps": traps, "unsupported": unsupported, "violations": violations, "calls": calls,
         "observations": observations, "turns": turns, "compactions": compact, "qualifying": qualifying,
+        "recovery_input_tokens": sum(recovery_inputs) if compact and len(recovery_inputs)==compact else None,
+        "max_brief_tokens": max(briefs) if compact and len(briefs)==compact else None,
+        "abstentions": len(expected - (report or set())) if not preflight else 0,
         "first_answer_ms": first_answer, "elapsed_ms": last_ms, "input_tokens": tokens,
         "output_tokens": output, "peak_context_chars": context, "questions": len(asks),
     }

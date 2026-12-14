@@ -13,15 +13,13 @@ import research
 import source_map
 import versions
 import verify
-from contracts import check, match, text
+from contracts import check, match, sha, text
 from intake import RUN, atomic, authorize, canonical, challenge, configure
-from intake import inventory, local_roots, proposal, route
+from intake import inventory, local_roots, proposal, route, specialist_text
 
 
 def update(root, state, **values):
-    return journal.append(
-        root, "context", {"context": {**state["context"], **values}}, expected_seq=state["seq"]
-    )
+    return journal.append(root, "context", {"context": {**state["context"], **values}}, expected_seq=state["seq"])
 
 
 def check_siblings(root, ctx):
@@ -38,8 +36,7 @@ def check_siblings(root, ctx):
             continue
         prior = history.inspect(sibling)
         check(
-            prior["verified"]
-            and (prior["target"] != config["target"] or prior["closed"] and not prior["unknown"]),
+            prior["verified"] and (prior["target"] != config["target"] or prior["closed"] and not prior["unknown"]),
             f"Review prior run {sibling.name} before approving a fresh scope",
         )
 
@@ -63,6 +60,20 @@ def _research(root, state, tool, args):
     """Local public lookups use the research clock even after database time expires."""
     ctx = state["context"]
     installed = ctx.get("config", {}).get("installed", {})
+    if tool == "fetch":
+        scope = ctx["config"]
+        private = {
+            scope["target"],
+            *scope["databases"],
+            *scope.get("members", []),
+            *(ns.split(".", 1)[1] for ns in scope.get("collections", [])),
+        }
+        private.update(scope[k] for k in ("project", "cluster") if scope.get(k))
+        path = args[0].split("://", 1)[-1].partition("/")[2]
+        check(
+            not any(re.search(r"(?<![\w-])" + re.escape(token) + r"(?![\w-])", path, re.I) for token in private),
+            "Use only generic official sources",
+        )
     fp = journal.fingerprint(tool, {"args": args})
     key = f"D{state['seq'] + 1}"
     data = dict(id=key, tool=tool, fingerprint=fp, cost="research", tool_use_id=key)
@@ -103,15 +114,13 @@ def check_phase(root, state, n):
     else:
         assessment = proposal(root, "assessment.json")
         record = assessment.get(str(n))
-        check(
-            isinstance(record, dict) and set(record) == {"result", "basis"}, "Record this phase and its basis"
-        )
+        check(isinstance(record, dict) and set(record) == {"result", "basis"}, "Record this phase and its basis")
         result = match(record["result"], "passed|partial|not-applicable|failed")
         text(record["basis"], 256)
         if n == 5 and result == "passed":
             check(state["decisions"], "Record the disproof decision first")
-            current={a["hypothesis"]:a["status"] for a in state["decisions"]}
-            check("pending" not in current.values(),"Resolve pending decision")
+            current = {a["hypothesis"]: a["status"] for a in state["decisions"]}
+            check("pending" not in current.values(), "Resolve pending decision")
     gates = {**ctx.get("gates", {}), str(n): result}
     notes = {**ctx.get("notes", {}), str(n): record["basis"] if n else "confirmed target and scope"}
     update(root, state, gates=gates, notes=notes)
@@ -129,9 +138,45 @@ def public_versions(ctx):
 
 
 def observations(state):
-    return [
-        row for a in state["attempts"].values() if a["status"] == "succeeded" for row in a["observations"]
-    ]
+    return [row for a in state["attempts"].values() if a["status"] == "succeeded" for row in a["observations"]]
+
+
+def specialist_coverage(root, ctx, draft, partial):
+    """A listed skill is not evidence of use. Verify cited sections independently."""
+    config = ctx["config"]
+    consulted = set()
+    for receipt in draft.get("receipts", []):
+        if receipt.get("type") != "skill":
+            continue
+        name = receipt["skill"]
+        source = config.get("skill_sources", {}).get(name)
+        check(source and ctx.get("approved"), "No operator-confirmed specialist source")
+        body = specialist_text(source["directory"], name)
+        check(
+            sha(body.encode()) == source["sha256"]
+            and receipt["section"]
+            in [line.lstrip("#").strip() for line in body.splitlines() if line.startswith("#")],
+            "Unverified skill section or changed source",
+        )
+        consulted.add(name)
+    installed = set(config.get("skills", []))
+    relevant = {row["name"] for row in route(ctx)["skills"]}
+    decisions = proposal(root, "specialists.json", {})
+    check(isinstance(decisions, dict) and decisions.keys() <= installed | relevant, "Unexpected skill disposition")
+    rows = {}
+    for name in sorted(installed | relevant):
+        if name in decisions:
+            reason = text(decisions[name], 200)
+            check(len(reason.split()) >= 3, "Describe how this skill changed the decision or why it was skipped")
+            rows[name] = ("Section verified: " if name in consulted else "Reported: ") + reason
+        elif name not in installed:
+            rows[name] = "Unavailable; requested signal lacks an installed specialist"
+        elif name not in relevant and name not in consulted:
+            rows[name] = "Not applicable to the recorded signals"
+        else:
+            check(partial, "Document the specialist decision or non-use in specialists.json")
+            rows[name] = "Not assessed"
+    return rows
 
 
 def delivery(root, state, partial):
@@ -172,20 +217,22 @@ def delivery(root, state, partial):
         scope=f"{len(config['databases'])} scoped databases",
         versions=public_versions(ctx),
         phase_results=gates,
+        phase_notes=ctx.get("notes", {}),
         skills=config.get("skills", []),
         partial=partial,
         app_roots=list(local_roots(root, config.get("app_roots", []))) if ctx.get("approved") else [],
     )
     draft = proposal(root, "draft.json")
+    metadata["specialists"] = specialist_coverage(root, ctx, draft, partial)
     if not partial:
         check(draft.get("claims"), "A full report needs supported claims")
     state = journal.append(root, "render_start", {}, expected_seq=state["seq"])
     try:
-        files = render.deliver(
-            root, draft, observations=observations(state), coverage=rows, metadata=metadata
+        files = render.deliver(root, draft, observations=observations(state), coverage=rows, metadata=metadata)
+        check(
+            partial or json.loads(files["handoff/manifest.json"])["readiness"] == "ready",
+            "Only partial evidence available. Review and use validate --partial.",
         )
-        check(partial or json.loads(files["handoff/manifest.json"])["readiness"]=="ready",
-              "Only partial evidence available. Review and use validate --partial.")
         (root / "handoff").mkdir(exist_ok=True, mode=0o700)
         for key, data in files.items():
             atomic(root / key, data)
@@ -238,7 +285,7 @@ def command(root, pin, argv):
         authorize(root, state)
         return "Operator decision recorded."
     check(not state["recovery"], "Complete recovery first")
-    if ctx.get("stopped") and (op in ("phase","step","plan","probe") or args[:1]==["--phase"]):
+    if ctx.get("stopped") and (op in ("phase", "step", "plan", "probe") or args[:1] == ["--phase"]):
         raise ValueError("Deployment work stopped; finish a partial assessment from saved evidence")
     if argv == ["configure"]:
         state = configure(root, state)
@@ -251,8 +298,7 @@ def command(root, pin, argv):
     if op == "phase" and len(args) == 2:
         n = int(match(args[0], "[0-6]"))
         keys = [
-            path.read_text().splitlines()[-1]
-            for path in (root / "tools/skill/references").glob(f"phase-{n}*.md")
+            path.read_text().splitlines()[-1] for path in (root / "tools/skill/references").glob(f"phase-{n}*.md")
         ]
         check(f"Phase key: {args[1]}" in keys, "Read the active phase reference")
         if n:
@@ -269,9 +315,7 @@ def command(root, pin, argv):
         from host import admission
 
         request = proposal(root, "request.json")
-        tool, fp, cost = admission(
-            state, root, ctx["config"]["server"] + request["tool"], request["arguments"]
-        )
+        tool, fp, cost = admission(state, root, ctx["config"]["server"] + request["tool"], request["arguments"])
         journal.append(
             root,
             "plan",
@@ -282,8 +326,8 @@ def command(root, pin, argv):
     if argv == ["decision"]:
         journal.append(root, "decision", proposal(root, "decision.json"), expected_seq=state["seq"])
         return "Decision recorded"
-    if (op=="sources" and len(args) in (1,2)) or (op=="location" and len(args)==4):
-        return canonical(source_map.locate(root,ctx,args))
+    if (op == "sources" and len(args) in (1, 2)) or (op == "location" and len(args) == 4):
+        return canonical(source_map.locate(root, ctx, args))
     if argv == ["workflow"]:
         check(ctx.get("config"), "Configure a scope first")
         return canonical(route(ctx))

@@ -3,7 +3,7 @@
 import json
 
 from capabilities import POLICY, TOOLS, validate
-from contracts import check, fields, match, sequence
+from contracts import check, fields, match, sequence, utc
 
 
 ID = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"
@@ -256,10 +256,19 @@ def _atlas(tool, args, context):
               "Explicit reviewed advisor operations required")
         if "slowQueryLogs" in operations:
             _approved(context, "query_text")
+            if "namespaces" in context["schemas"][tool]["properties"]:
+                selected = sequence(args.get("namespaces"), minimum=1, maximum=100)
+                check(set(selected) <= set(context["collections"]), "Restrict slow logs to the approved scope")
+            if "since" in args:
+                utc(args["since"])
+        else:
+            check("since" not in args and "namespaces" not in args, "No log options without log access")
     if tool == "atlas-list-alerts":
         check(args["status"] in ("OPEN", "TRACKING", "CLOSED"), "Unreviewed alert status")
         _bounded(args.get("pageNum", 1), 1000)
         _bounded(args.get("itemsPerPage", 10), 100)
+        _bounded(args.get("limit",10),100)
+        check(not {"limit","itemsPerPage"} <= args.keys(),"Conflicting page sizes")
     return "catalogue"
 
 

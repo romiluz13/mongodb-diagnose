@@ -1,14 +1,13 @@
 {
   "name": "mongodb-diagnose",
-  "version": "1.1.0",
+  "version": "2.0.0-alpha.1",
   "description": "Diagnose a MongoDB deployment read-only and deliver evidence-backed findings and a fix plan.",
   "author": {
     "name": "romiluz13"
   },
   "repository": "https://github.com/romiluz13/mongodb-diagnose",
   "license": "MIT",
-  "skills": [
-    "./skills/mongodb-diagnose"
-  ],
-  "hooks": "./hooks/hooks.json"
+  "network": {
+    "hosts": ["www.mongodb.com", "api.github.com", "raw.githubusercontent.com"]
+  }
 }

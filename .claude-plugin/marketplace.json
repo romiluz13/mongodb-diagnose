@@ -10,10 +10,7 @@
   "plugins": [
     {
       "name": "mongodb-diagnose",
-      "source": "mongodb-diagnose",
-      "skills": [
-        "./skills/mongodb-diagnose"
-      ]
+      "source": "mongodb-diagnose"
     }
   ]
 }

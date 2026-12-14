@@ -111,6 +111,12 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(result["skills"]["latest_compatible"], "unknown")
         self.assertEqual(result["mcp"]["latest_compatible"], "unknown")
 
+    def test_current_release_in_separate_heading_and_series_lines(self):
+        self.payloads[SERVER] = (b"## Current Stable Release\n\n(9.0-series)\n\n"
+                                 b"- Release Notes for MongoDB 9.0\n\n## Previous Stable Releases\n(8.3-series)")
+        self.assertEqual(versions.check(self.root, self.installed)["server"]["latest_stable"], "9.0")
+        self.assertEqual(versions._current("## Current Stable Release\n\n(*9.0-series*)\n"), "9.0")
+
     def test_ambiguous_server_label_and_unrelated_redirect_are_not_evidence(self):
         self.payloads[SERVER] = b"MongoDB 9.0 (Current)\nMongoDB 8.3 (Current)\n"
         self.transport.side_effect = lambda url: (302, SKILLS, b"") if url == MCP else self.get(url)

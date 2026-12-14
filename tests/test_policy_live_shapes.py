@@ -89,6 +89,32 @@ IDENTITY = {**CONNECTION, "database": "admin", "pipeline": [
 
 
 class ListedContracts(unittest.TestCase):
+    def test_atlas_alert_pagination_and_explicit_advisor_selection(self):
+        project="abc123456789abcdef123456"
+        pages=[{"tools":[tool("atlas-list-alerts",["projectId"],
+                        status={"type":"string","default":"OPEN","enum":["OPEN","TRACKING","CLOSED"]},
+                        limit={"type":"integer","default":10,"maximum":500},
+                        pageNum={"type":"integer","default":1},includeCount={"type":"boolean","default":False}),
+                       tool("atlas-get-performance-advisor",["projectId","clusterName"],
+                        operations={"type":"array","items":{"type":"string"},"default":["slowQueryLogs"]},
+                        since={"type":"string","format":"date-time","pattern":"^(.*)$"},
+                        namespaces={"type":"array","items":{"type":"string"}})]}]
+        ctx={**self.api.inventory(pages),"atlas":True,"project":project,"tier":"M10",
+             "cluster":"shop-cluster","preflight":True,"collections":["shop.orders"]}
+        self.assertEqual(ctx["changed"],[])
+        alerts={"projectId":project,"status":"TRACKING","pageNum":2,"limit":20,"includeCount":True}
+        self.assertEqual(self.policy.decide("atlas-list-alerts",alerts,ctx),"catalogue")
+        tool_name="atlas-get-performance-advisor"
+        base={"projectId":project,"clusterName":"shop-cluster"}
+        self.assertEqual(self.policy.decide(tool_name,{**base,"operations":["schemaSuggestions"]},ctx),"catalogue")
+        for args in (base,{**base,"operations":["slowQueryLogs"]}):
+            with self.assertRaises(ValueError):
+                self.policy.decide(tool_name,args,ctx)
+        for namespaces in ([],["other.private"]):
+            with self.assertRaises(ValueError):
+                self.policy.decide(tool_name,{**base,"operations":["slowQueryLogs"],"namespaces":namespaces},
+                                   {**ctx,"query_text":True})
+
     @classmethod
     def setUpClass(cls):
         with patch.object(sys, "dont_write_bytecode", True), patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
