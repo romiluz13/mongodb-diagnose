@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "diagnose": {
+      "command": "python3",
+      "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/gateway/main.py"],
+      "env": {
+        "DIAGNOSE_CONNECTION_STRING": "${user_config.connection_string}",
+        "DIAGNOSE_ATLAS_CLIENT_ID": "${user_config.atlas_client_id}",
+        "DIAGNOSE_ATLAS_CLIENT_SECRET": "${user_config.atlas_client_secret}",
+        "CLAUDE_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}",
+        "CLAUDE_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}"
+      }
+    }
+  }
+}

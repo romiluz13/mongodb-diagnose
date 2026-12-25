@@ -1,104 +1,78 @@
-# MongoDB Diagnose v2
+# MongoDB Diagnose
 
-An explicitly invoked, read-only diagnostic skill for MongoDB. It connects an
-application path to deployment observations, records what could disprove a
-finding, and produces a cited report and operator-owned change proposals.
+**Find out why MongoDB is slow, and which fix is worth making.** A Claude Code plugin that only reads, and shows the evidence behind every number.
 
-**Alpha.** Offline tests exercise the workflow with synthetic records. Native
-model trials, compaction behavior on actual hosts and customer-workload accuracy
-are not yet qualified. Do not interpret a valid report as approval for a change.
+[![Real MongoDB](https://github.com/romiluz13/mongodb-diagnose/actions/workflows/test.yml/badge.svg)](https://github.com/romiluz13/mongodb-diagnose/actions/workflows/test.yml) ![Status: beta](https://img.shields.io/badge/status-beta-orange) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-## Choose the decision
+"Add an index" is the usual advice for a slow query. Often it is wrong: the query may be waiting behind other work, the scan may be harmless, or the "unused" index may be the one that deletes old data. Diagnose looks for the reason that would prove the advice wrong before it gives it.
 
-- **Triage:** identify the cheapest useful next check.
-- **Incident:** investigate a named symptom and compare matched time windows.
-- **Baseline:** inventory the confirmed workload and disclose unassessed areas.
-- **Deep dive:** test a specific hypothesis and the strongest alternative.
-- **Verification:** start a new run to compare evidence after an operator change.
+## What it finds
 
-For example, in Claude Code:
+One `survey` of a real MongoDB 9 server that holds MongoDB's public sample data, shortened:
 
 ```text
-/mongodb-diagnose:mongodb-diagnose Investigate the order list regression. Compare 10:20–10:40 UTC with 10:00–10:20 UTC today. No probes, no document values.
+WAITING       sample_mflix.movies
+              This query averages 160.9 ms but spends 99.8% of it queued for permission to run,
+              behind other work. An index will not help it: find the work it waits behind.
+              Busiest elsewhere: sample_airbnb.listingsAndReviews
+
+COSTLY SHAPE  sample_mflix.comments: find; equals email; sorted by date down
+              This query reads the whole collection: 37,184.2 documents examined per run, 8.15 returned.
+              Index to test: { email: 1, date: -1 }
+
+CLEARED       sample_guides.planets
+              Full scans look alarming, but the collection holds only 8 documents.
 ```
 
-An unavailable comparison is a valid result. A planner result alone is not a
-latency measurement. Diagnose never edits the application or deployment, runs
-the application, provisions access, or performs a ticket. These are breaking
-changes from 1.1.0. Verification always requires a fresh scope and confirmation.
+The slow query is a victim. The work it waits behind is in another database.
 
-## Prepare a dedicated session
+## Start
 
-Use a trusted project directory on Linux or macOS with Python 3.11+, POSIX
-file locking, HTTPS trust, the official [MongoDB MCP server](https://www.mongodb.com/docs/mcp-server/)
-and [MongoDB specialist skills](https://github.com/mongodb/agent-skills).
-Have the operator configure the intended connection in read-only mode and use
-a least-privilege principal. Never paste a connection string into the assistant.
-Confirm Atlas access separately; a database observation does not authorize an
-Atlas project inspection.
-
-For this checkout, load the plugin using its absolute directory from the
-application project. For a published version use the marketplace instead:
+You need Claude Code, Python 3.9 or newer, and Node.js 20.19 or newer, on macOS or Linux.
 
 ```sh
-claude plugin install mongodb@claude-plugins-official
 claude plugin marketplace add romiluz13/mongodb-diagnose
 claude plugin install mongodb-diagnose@mongodb-diagnose
 ```
 
-The local checkout can be tested before publication with
-`claude --plugin-dir /agent/repos/mongodb-diagnose/plugins/mongodb-diagnose`
-when cloned at that path. Restart the client after installation. Use a current
-Claude Code release with command hooks and failure blocking. The adapter has
-been tested with synthetic events, not live customer connections.
+In Claude Code, run `/plugin configure mongodb-diagnose` and enter a connection string. Use a separate database user with the `clusterMonitor` and `read` roles. Then ask:
 
-The plain skill folder also supports explicit `$mongodb-diagnose` invocation in
-Codex. The [optional reminder](integrations/codex/hooks.md) is not an admission
-guard. Without captured identity and tool outcomes, use operator-provided inputs
-and a clearly partial assessment. See [host limitations](plugins/mongodb-diagnose/skills/mongodb-diagnose/references/harnesses.md).
-
-## How a diagnosis works
-
-1. The assistant installs a verified packet under `mongodb-diagnostics/` and
-   records one server's discovery pages and proposed scope. Review the
-   [scope format](plugins/mongodb-diagnose/skills/mongodb-diagnose/references/phase-0b-gate-and-intake.md).
-   A missing tool or a changed schema is not permission to improvise.
-2. The operator confirms a read-only channel, target, scope and cost permissions
-   in an independent terminal, using the installed `tools/diag.py approve`.
-   See the [operator guide](plugins/mongodb-diagnose/skills/mongodb-diagnose/references/for-the-human.md).
-   An automated turn, model-written notes and a general budget never approve a
-   probe. Query text and document values are separate opt-ins.
-3. Each admitted request is journaled before dispatch. Supported structured
-   results yield sanitized typed observations. Missing or ambiguous results
-   are not measurements. After compaction, `status` gives a bounded brief;
-   `resume` and a fresh identity check precede ordinary work.
-4. The assistant checks alternative explanations and links each conclusion to
-   its receipts. Read `BRIEF.md` first, `REPORT.md` for evidence and gaps,
-   and `FIX-PLAN.md` for proposed changes, risks, tests and rollback.
-5. Review any `handoff/` before sharing it. Verify a copied bundle offline
-   from this checkout with the following command and compare the digest with
-   the original operator's digest:
-
-```sh
-python3 -I plugins/mongodb-diagnose/skills/mongodb-diagnose/scripts/diag.py verify-bundle ./handoff
+```text
+/mongodb-diagnose:mongodb-diagnose Order lookups in the shop database got slow this week. Why?
 ```
 
-The local journal and notes contain operational metadata. Keep them private.
-The helper uses anonymous HTTPS for allowlisted public research. Neither
-checksums nor automated filtering establish authenticity, human authorship,
-semantic relevance or comprehensive redaction. Do not upload a raw run folder.
+No connection? Give it files instead:
 
-## Development and qualification
-
-```sh
-python3 -IB eval-harness/check-split.py
-python3 -IB -m unittest discover -s tests
-python3 -IB eval-harness/test_eval_harness.py
-python3 -IB eval-harness/run.py --offline
+```text
+/mongodb-diagnose:mongodb-diagnose What happened around 14:20 UTC? The server's diagnostic.data folder is in ./incident
 ```
 
-- [Release checklist and rebuild instructions](docs/implementation.md)
-- [Typed claims and portable bundle contracts](docs/contracts.md)
-- [Public fixtures, graders and paired native trials](docs/evaluation.md)
-- [Tool decisions](plugins/mongodb-diagnose/skills/mongodb-diagnose/references/tools.md)
-- [Historical baseline](evals/baseline.json) · [MIT license](LICENSE)
+You get `BRIEF.md` with the answer, the fix and how sure it is, `FIX-PLAN.md` with the risk and the way back, and `REPORT.md` with every fact. You decide, and you make the change.
+
+## What makes it different
+
+- 🕰️ **It reads the flight recorder.** MongoDB samples itself every second and keeps it on disk. Diagnose shows what moved, when and in which order, from before anyone looked.
+- ⏳ **It separates working from waiting.** Across every member it can reach, because reads on a secondary leave nothing on the primary.
+- ⚖️ **It judges advice.** `referee` answers "drop this index" or "create that one" with *don't*, *not proven*, *worth testing* or *looks safe to hide*. It never says "safe to drop".
+- 🎯 **Its fixes can be wrong, in public.** A fix can predict a number. After you apply it, `score` says whether the prediction was met, missed or cannot be judged.
+- 🔒 **Values stay home.** Query values, documents, log lines and host names do not reach the assistant. Running a query needs your yes, each time.
+
+## Compared with plain Claude
+
+The same model (Claude Sonnet) and the same server, with MongoDB's own MCP server on one side and this plugin on the other. Five questions, three of them traps.
+
+<!-- results -->
+
+Both made the right decision every time. If you already know which query to look at, plain Claude is faster and cheaper. The plugin earns its place when you do not know where to look, when the server is in production, or when somebody will ask how you know. [Run it yourself](bench/README.md).
+
+## Limits
+
+This is a beta. The tests run on one real MongoDB 9.0.9 replica set with one member, and the plugin has been used on a real three-member Atlas cluster. The Atlas API tools (Performance Advisor, metrics, events) and sharded clusters have not been tested on real deployments. [The design notes](docs/design.md) list every limit and the reason behind each choice.
+
+Coming from 1.x or the 2.0 alpha? The hooks, the terminal approval and the run folders are gone. Old run folders stay as they are and are not read.
+
+## Other assistants
+
+The gateway is an ordinary MCP server over stdio. Point any MCP client at `python3 -I plugins/mongodb-diagnose/gateway/main.py` and set `DIAGNOSE_CONNECTION_STRING` in its environment. Only Claude Code has been tested.
+
+[MIT license](LICENSE)

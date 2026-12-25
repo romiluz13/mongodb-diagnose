@@ -1,0 +1,9 @@
+{
+  "name": "mongodb-diagnose-server",
+  "private": true,
+  "description": "Pins MongoDB's official MCP server, which the Diagnose gateway runs in read-only mode.",
+  "license": "MIT",
+  "dependencies": {
+    "mongodb-mcp-server": "3.6.0"
+  }
+}

@@ -1,0 +1,284 @@
+"""Read MongoDB's flight recorder (FTDC): one sample a second, written by the server itself, from before anyone looked.
+
+Format, from MongoDB's own source notes (src/mongo/db/ftdc/README.md): a file is a run of BSON documents.
+type 1 holds zlib data: a reference document, the number of metrics and of further samples, then every metric's
+differences in turn, as varints, with runs of zeros shortened. The format is internal to MongoDB and may change.
+"""
+import re
+import struct
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+from basics import Unavailable, check
+
+MAX_FILE = 64 << 20
+MAX_CHUNK = 64 << 20
+MAX_FILES = 200
+
+
+class Damaged(ValueError):
+    pass
+
+
+def _cstring(data, at):
+    end = data.index(b"\0", at)
+    return data[at:end].decode("utf-8", "replace"), end + 1
+
+
+def numbers(data, at=0, prefix=""):
+    """Walk one BSON document and yield (path, value) for each metric, in FTDC's order."""
+    size = struct.unpack_from("<i", data, at)[0]
+    end = at + size - 1
+    if size < 5 or end >= len(data) or data[end]:
+        raise Damaged
+    at += 4
+    while at < end:
+        kind = data[at]
+        name, at = _cstring(data, at + 1)
+        name = prefix + name
+        if kind == 0x01:
+            value = struct.unpack_from("<d", data, at)[0]
+            yield name, int(value) if abs(value) < 2 ** 63 else 0
+            at += 8
+        elif kind in (0x03, 0x04):
+            yield from numbers(data, at, name + ".")
+            at += struct.unpack_from("<i", data, at)[0]
+        elif kind == 0x08:
+            yield name, data[at]
+            at += 1
+        elif kind in (0x09, 0x12):
+            yield name, struct.unpack_from("<q", data, at)[0]
+            at += 8
+        elif kind == 0x10:
+            yield name, struct.unpack_from("<i", data, at)[0]
+            at += 4
+        elif kind == 0x11:
+            low, high = struct.unpack_from("<II", data, at)
+            yield name, high
+            yield name + ".i", low
+            at += 8
+        elif kind in (0x02, 0x0D, 0x0E):
+            at += 4 + struct.unpack_from("<i", data, at)[0]
+        elif kind == 0x05:
+            at += 5 + struct.unpack_from("<i", data, at)[0]
+        elif kind == 0x07:
+            at += 12
+        elif kind == 0x13:
+            at += 16
+        elif kind == 0x0B:
+            _, at = _cstring(data, at)
+            _, at = _cstring(data, at)
+        elif kind not in (0x06, 0x0A, 0xFF, 0x7F):
+            raise Damaged
+
+
+def chunk(data, wanted):
+    """Decode one metric chunk to {path: [values]}, keeping only the wanted paths."""
+    if len(data) < 5 or struct.unpack_from("<I", data)[0] > MAX_CHUNK:
+        raise Damaged
+    unpacker = zlib.decompressobj()
+    raw = unpacker.decompress(data[4:], MAX_CHUNK)
+    if unpacker.unconsumed_tail:
+        raise Damaged
+    size = struct.unpack_from("<i", raw)[0]
+    first = list(numbers(raw))
+    metrics, samples = struct.unpack_from("<II", raw, size)
+    if metrics != len(first) or samples > 100_000:
+        raise Damaged
+    at, zeros, series, end = size + 8, 0, {}, len(raw)
+    for name, value in first:
+        keep = [value] if wanted(name) else None
+        left = samples
+        while left:
+            if zeros:                      # a run of zeros can cross from one metric into the next
+                run = min(zeros, left)
+                zeros -= run
+                left -= run
+                if keep is not None:
+                    keep.extend([value] * run)
+                continue
+            delta = shift = 0
+            while True:
+                if at >= end or shift > 63:
+                    raise Damaged
+                byte = raw[at]
+                at += 1
+                delta |= (byte & 0x7F) << shift
+                if byte < 0x80:
+                    break
+                shift += 7
+            if delta:
+                value = (value + delta) & 0xFFFFFFFFFFFFFFFF
+                value = value - (1 << 64) if value >> 63 else value
+                left -= 1
+                if keep is not None:
+                    keep.append(value)
+            else:
+                count = shift = 0
+                while True:
+                    if at >= end or shift > 63:
+                        raise Damaged
+                    byte = raw[at]
+                    at += 1
+                    count |= (byte & 0x7F) << shift
+                    if byte < 0x80:
+                        break
+                    shift += 7
+                zeros = count + 1
+        if keep is not None:
+            series[name] = keep
+    return series
+
+
+def documents(data):
+    """The outer documents: (type, start in ms, metric bytes or None). A torn last document ends the file."""
+    at = 0
+    while at + 5 <= len(data):
+        size = struct.unpack_from("<i", data, at)[0]
+        if size < 5 or at + size > len(data):
+            return
+        start = kind = body = None
+        inner, end = at + 4, at + size - 1
+        while inner < end:
+            tag = data[inner]
+            name, inner = _cstring(data, inner + 1)
+            if tag == 0x09:
+                start = struct.unpack_from("<q", data, inner)[0]
+                inner += 8
+            elif tag == 0x10:
+                value = struct.unpack_from("<i", data, inner)[0]
+                kind = value if name == "type" else kind
+                inner += 4
+            elif tag == 0x05:
+                length = struct.unpack_from("<i", data, inner)[0]
+                body = data[inner + 5:inner + 5 + length]
+                inner += 5 + length
+            elif tag in (0x03, 0x04):
+                inner += struct.unpack_from("<i", data, inner)[0]
+            else:
+                return
+        yield kind, start, body
+        at += size
+
+
+# What each series means to a person. "rate" counters are shown per second.
+SERIES = [
+    (r"serverStatus\.opcounters\.(insert|query|update|delete|getmore|command)$", "{0} operations", "per second", "rate"),
+    (r"serverStatus\.connections\.current$", "open connections", "connections", "level"),
+    (r"serverStatus\.connections\.active$", "active connections", "connections", "level"),
+    (r"serverStatus\.globalLock\.currentQueue\.(readers|writers)$", "{0} waiting for a lock or ticket", "operations", "level"),
+    (r"serverStatus\.queues\.execution\.(read|write)\.normalPriority\.queueLength$", "{0}s queued for a ticket", "operations", "level"),
+    (r"serverStatus\.queues\.execution\.(read|write)\.normalPriority\.totalTimeQueuedMicros$", "time {0}s spent queued", "ms per second", "micros"),
+    (r"serverStatus\.opLatencies\.(reads|writes)\.latency$", "total time in {0}", "ms per second", "micros"),
+    (r"serverStatus\.metrics\.queryExecutor\.scannedObjects$", "documents examined", "per second", "rate"),
+    (r"serverStatus\.metrics\.queryExecutor\.collectionScans\.nonTailable$", "whole-collection reads", "per second", "rate"),
+    (r"serverStatus\.metrics\.operation\.scanAndOrder$", "in-memory sorts", "per second", "rate"),
+    (r"serverStatus\.metrics\.document\.returned$", "documents returned", "per second", "rate"),
+    (r"serverStatus\.wiredTiger\.cache\.bytes currently in the cache$", "cache in use", "bytes", "level"),
+    (r"serverStatus\.wiredTiger\.cache\.tracked dirty bytes in the cache$", "unsaved data in the cache", "bytes", "level"),
+    (r"serverStatus\.wiredTiger\.cache\.bytes read into cache$", "read from disk into the cache", "bytes per second", "rate"),
+    (r"serverStatus\.wiredTiger\.cache\.pages evicted by application threads$", "pages evicted by queries themselves", "per second", "rate"),
+    (r"serverStatus\.transactions\.currentOpen$", "open transactions", "transactions", "level"),
+    (r"serverStatus\.metrics\.operation\.writeConflicts$", "write conflicts", "per second", "rate"),
+    (r"serverStatus\.mem\.resident$", "memory in use by mongod", "MB", "level"),
+    (r"systemMetrics\.cpu\.(user|iowait)_ms$", "CPU time ({0})", "ms per second", "rate"),
+    (r"systemMetrics\.disks\.([\w-]+)\.io_time_ms$", "disk {0} busy", "ms per second", "rate"),
+    (r"serverStatus\.extra_info\.page_faults$", "page faults", "per second", "rate"),
+]
+COMPILED = [(re.compile(r"(?:^|\.)" + pattern), *rest) for pattern, *rest in SERIES]
+CLOCK = re.compile(r"^start$")
+
+
+def _wanted(name):
+    return bool(CLOCK.search(name)) or any(p.search(name) for p, *_ in COMPILED)
+
+
+def files(folder):
+    folder = Path(folder)
+    found = sorted(folder.glob("metrics.*")) if folder.is_dir() else [folder]
+    check(found and folder.exists() and not any(p.is_symlink() for p in found),
+          "Give the path of a diagnostic.data folder, or of one metrics file copied from it.")
+    # metrics.interim repeats the newest samples until they are written out, so it is read last.
+    return [p for p in found if p.name != "metrics.interim"][-MAX_FILES:] + [p for p in found if p.name == "metrics.interim"]
+
+
+def read(folder, start=None, end=None):
+    """Return {path: [(second, value)]} in time order, and the names of files that could not be read."""
+    series, bad, newest = {}, [], 0
+    for path in files(folder):
+        try:
+            if not path.is_file():      # a running server replaces metrics.interim and deletes its oldest file
+                continue
+            check(path.stat().st_size <= MAX_FILE, "A metrics file is larger than 64 MB.")
+            data = path.read_bytes()
+            for kind, first, body in documents(data):
+                if kind != 1 or body is None or end and first / 1000 > end:
+                    continue
+                values = chunk(body, _wanted)
+                clock = next((values[k] for k in values if CLOCK.search(k)), None)
+                if not clock or start and clock[-1] / 1000 < start:
+                    continue
+                last = newest
+                for name, row in values.items():
+                    if CLOCK.search(name):
+                        continue
+                    kept = series.setdefault(name, [])
+                    kept.extend((ms / 1000, v) for ms, v in zip(clock, row)
+                                if ms > last and (not start or ms / 1000 >= start) and (not end or ms / 1000 <= end))
+                newest = max(newest, clock[-1])
+        except (Damaged, zlib.error, struct.error, ValueError, IndexError) as error:
+            if type(error).__name__ == "Refused":
+                raise
+            bad.append(path.name)
+    if not series:
+        raise Unavailable("No samples could be read" + (f" ({len(bad)} damaged or unknown files)." if bad else " in that time window."))
+    return series, bad
+
+
+def _meaning(name):
+    for pattern, title, unit, how in COMPILED:
+        if found := pattern.search(name):
+            return title.format(*found.groups()), unit, how
+    return None
+
+
+def summarise(series, bucket=None):
+    """Per metric: the usual level (median), the peak and when it happened, over short buckets."""
+    rows, first, last = [], None, None
+    for name, points in series.items():
+        title, unit, how = _meaning(name)
+        if how != "level":
+            divide = 1000 if how == "micros" else 1
+            pairs = [(b[0], (b[1] - a[1]) / (b[0] - a[0]) / divide) for a, b in zip(points, points[1:]) if b[0] > a[0]]
+            points = [(t, v) for t, v in pairs if v >= 0]      # a negative step is a restart, not work
+        if len(points) < 3:
+            continue
+        begin, finish = points[0][0], points[-1][0]
+        first, last = min(first or begin, begin), max(last or finish, finish)
+        width = bucket or max(5, (finish - begin) / 60)
+        groups = {}
+        for moment, value in points:
+            groups.setdefault(int((moment - begin) / width), []).append(value)
+        means = {k: sum(v) / len(v) for k, v in groups.items()}
+        ordered = sorted(means.values())
+        usual, peak = ordered[len(ordered) // 2], max(means, key=means.get)
+        rows.append({"metric": title, "unit": unit, "usual": usual, "peak": means[peak], "peak_at": begin + peak * width, "seconds": width})
+    return rows, first, last
+
+
+def moment(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def timeline(folder, start=None, end=None):
+    """What moved, how far from its usual level, and in which order. Order is a clue to cause, not proof."""
+    series, bad = read(folder, start, end)
+    rows, first, last = summarise(series)
+    moved = []
+    for row in rows:
+        floor = 1 << 20 if row["unit"].startswith("bytes") else 1
+        if row["peak"] >= 2 * row["usual"] + floor:
+            moved.append(row)
+    moved.sort(key=lambda r: r["peak_at"])
+    return moved, [r for r in rows if r not in moved], first, last, bad

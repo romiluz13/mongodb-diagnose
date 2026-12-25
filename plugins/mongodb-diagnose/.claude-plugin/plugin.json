@@ -1,13 +1,46 @@
 {
   "name": "mongodb-diagnose",
-  "version": "2.0.0-alpha.1",
-  "description": "Diagnose a MongoDB deployment read-only and deliver evidence-backed findings and a fix plan.",
+  "version": "2.0.0-beta.1",
+  "description": "Find out why MongoDB is slow, and which fix is worth making. Read-only, with evidence for every number.",
   "author": {
     "name": "romiluz13"
   },
   "repository": "https://github.com/romiluz13/mongodb-diagnose",
   "license": "MIT",
+  "keywords": [
+    "mongodb",
+    "performance",
+    "indexes",
+    "diagnosis",
+    "read-only"
+  ],
+  "userConfig": {
+    "connection_string": {
+      "type": "string",
+      "title": "MongoDB connection string",
+      "description": "Use a separate user with the clusterMonitor and read roles. Leave empty to read only log and flight recorder files.",
+      "sensitive": true
+    },
+    "atlas_client_id": {
+      "type": "string",
+      "title": "Atlas API client ID (optional)",
+      "description": "A service account with the Project Read Only role. Adds Performance Advisor, metrics and events.",
+      "sensitive": true
+    },
+    "atlas_client_secret": {
+      "type": "string",
+      "title": "Atlas API client secret (optional)",
+      "description": "The secret of that service account.",
+      "sensitive": true
+    }
+  },
   "network": {
-    "hosts": ["www.mongodb.com", "api.github.com", "raw.githubusercontent.com"]
+    "hosts": [
+      "registry.npmjs.org",
+      "www.mongodb.com",
+      "raw.githubusercontent.com",
+      "cloud.mongodb.com",
+      "*.mongodb.net"
+    ]
   }
 }
