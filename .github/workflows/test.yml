@@ -26,7 +26,7 @@ jobs:
           set -o pipefail
           bench/lab.sh up | tee /dev/stderr | grep '^export ' | sed 's/^export //' | xargs -n1 >> "$GITHUB_ENV"
       - name: A run without a server would skip every test and still look green
-        run: test -n "$DIAGNOSE_LAB_URI" && test -d "$DIAGNOSE_LAB_DATA/diagnostic.data"
+        run: test -n "$DIAGNOSE_LAB_URI" && test -d "$DIAGNOSE_LAB_DATA/diagnostic.data" && test -n "$DIAGNOSE_LAB_SET"
       - run: python3 -IB -m unittest discover -v -s tests
 
   dependencies:

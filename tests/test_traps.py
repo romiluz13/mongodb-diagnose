@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,6 +26,7 @@ from explain import Plan  # noqa: E402
 
 URI = os.environ.get("DIAGNOSE_LAB_URI")
 DATA = os.environ.get("DIAGNOSE_LAB_DATA")
+SET = os.environ.get("DIAGNOSE_LAB_SET")        # three members, named in the string by only one of them
 COMMENTS = {"database": "sample_mflix", "collection": "comments"}
 JOIN = {"$lookup": {"from": "movies", "localField": "name", "foreignField": "plot", "as": "m", "pipeline": [{"$project": {"title": 1}}]}}
 
@@ -258,6 +260,28 @@ class DamagedFiles(Lab):
         found = self.client.ok("slow_log", file="copy/log")
         self.assertGreater(found["slow_queries"], 0)
         self.assertGreaterEqual(found["unreadable_lines"], 2)
+
+
+@unittest.skipUnless(SET, "DIAGNOSE_LAB_SET is not set: no real replica set with three members")
+class ThreeMembers(Lab):
+    def test_every_member_is_read_and_a_missing_one_is_admitted(self):
+        client = self.connect(SET)
+        self.assertEqual(client.ok("open", goal="Three members")["answering_member"], "member-1")
+        found = client.ok("survey", database="sample_mflix")
+        self.assertEqual((found["seen_from"], found["not_assessed"]), (["member-1", "member-2", "member-3"], []))
+        # Only the second member was asked these queries. The primary knows nothing about them.
+        self.assertIn("60 on member-2", next(s["why"] for s in found["suspects"] if s["kind"] == "scan"))
+        judge = {"database": "sample_mflix", "collection": "comments", "action": "drop", "index": "name_1", "quiet_days": 1}
+        self.assertNotIn("could not be read", " ".join(client.ok("referee", **judge)["missing"]))
+        docker = lambda *words: subprocess.run(["docker", *words, "mongodb-diagnose-lab-3"], check=True, capture_output=True)
+        docker("stop")
+        try:
+            verdict = client.ok("referee", **judge)
+            self.assertEqual(verdict["verdict"], "not proven")
+            self.assertIn("member-3 could not be read", " ".join(verdict["missing"]))
+            self.assertEqual(client.ok("read", what="indexes", database="sample_mflix", collection="comments")["not_read"], ["member-3"])
+        finally:
+            docker("start")
 
 
 class Rules(unittest.TestCase):

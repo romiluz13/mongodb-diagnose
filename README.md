@@ -67,7 +67,7 @@ Both made the right decision every time. If you already know which query to look
 
 ## Limits
 
-This is a beta. The tests run on one real MongoDB 9.0.9 replica set with one member. There are no mocks, and the plugin has been used on a real three-member Atlas cluster. The Atlas API tools (Performance Advisor, metrics, events) and sharded clusters have not been tested on real deployments. [The design notes](docs/design.md) list every limit and the reason behind each choice.
+This is a beta. The tests run on real MongoDB 9.0.9 servers: one with sample data and a small replica set with three members. There are no mocks, and the plugin has been used on a real three-member Atlas cluster. The Atlas API tools (Performance Advisor, metrics, events) and sharded clusters have not been tested on real deployments. [The design notes](docs/design.md) list every limit and the reason behind each choice.
 
 Coming from 1.x or the 2.0 alpha? The hooks, the terminal approval and the run folders are gone. Old run folders stay as they are and are not read.
 

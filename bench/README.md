@@ -1,6 +1,6 @@
 # The lab and the comparison
 
-Nothing here is simulated. `lab.sh` starts a real MongoDB 9.0.9, loads MongoDB's public sample data, and makes a few ordinary mistakes. The plans, counters, logs and flight recorder files are the server's own.
+Nothing here is simulated. `lab.sh` starts a real MongoDB 9.0.9, loads MongoDB's public sample data, and makes a few ordinary mistakes. The plans, counters, logs and flight recorder files are the server's own. A second, small deployment has three members, and its slow queries run only on a secondary.
 
 ```sh
 bench/lab.sh up        # prints an export line: run it
@@ -8,7 +8,7 @@ python3 -IB -m unittest discover -s tests
 bench/lab.sh down
 ```
 
-You need Docker, Node.js, 2 GB of free memory and 2 GB of disk.
+You need Docker, Node.js, 3 GB of free memory and 3 GB of disk.
 
 ## What is wrong in the lab
 

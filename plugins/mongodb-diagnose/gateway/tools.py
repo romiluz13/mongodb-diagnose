@@ -180,6 +180,8 @@ class Desk:
         else:
             case.add("identity", {**identity, "server_version": deployment.version(), "opened": stamp()})
         self.deployment = deployment
+        if deployment.hosts and deployment.host not in deployment.hosts:
+            deployment.members()        # learn the member names now, so that they stay the same for the whole case
         writers = [r for r in roles if WRITERS.search(r)]
         result = {"case": case.name, "connected": True, "folder": str(case.folder), "server_version": case.identity["server_version"],
                   "identity": case.identity["kind"], "answering_member": deployment.alias(deployment.host), "members": len(deployment.hosts) or None,
