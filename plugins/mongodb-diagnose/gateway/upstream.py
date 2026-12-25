@@ -91,10 +91,10 @@ def seeds(uri):
 
 def member_uri(uri, host):
     """The same credentials, pointed at one member."""
-    found = re.fullmatch(r"mongodb(\+srv)?://(?:([^@/]*)@)?[^/?]+(?:/[^?]*)?(?:\?(.*))?", uri)
+    found = re.fullmatch(r"mongodb(\+srv)?://(?:([^@/]*)@)?[^/?]+(?:/([^?]*))?(?:\?(.*))?", uri)
     if not found or not re.fullmatch(r"[\w.-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?", host):
         return None
-    srv, user, options = found.groups()
+    srv, user, database, options = found.groups()
     kept = {}
     for option in (options or "").split("&"):
         key, _, value = option.partition("=")
@@ -104,8 +104,8 @@ def member_uri(uri, host):
     lower = {k.lower() for k in kept}
     if srv and not lower & {"tls", "ssl"}:
         kept["tls"] = "true"
-    if srv and user and "authsource" not in lower:
-        kept["authSource"] = "admin"
+    if user and "authsource" not in lower:       # a database in the path is where the driver signs in
+        kept["authSource"] = "admin" if srv or not database else database
     kept["directConnection"] = "true"
     return f"mongodb://{user + '@' if user else ''}{host}/?" + "&".join(f"{k}={v}" for k, v in kept.items())
 
@@ -115,19 +115,21 @@ class Upstream:
 
     def __init__(self, uri, data, atlas=(None, None)):
         self.uri, self.data, self.atlas = uri, data, atlas
-        self.process = None
+        self.process, self.starts = None, 0     # a new process knows none of the old connections
         self.tools = {}
         self.count = 0
 
     def _start(self):
         env = {**_environment(), "MDB_MCP_READ_ONLY": "true", "MDB_MCP_TELEMETRY": "disabled", "MDB_MCP_LOGGERS": "stderr",
                "MDB_MCP_DISABLED_TOOLS": DISABLED, "MDB_MCP_READ_PREFERENCE": "primary", "MDB_MCP_TIMEOUT_MS": "10000",
+               "MDB_MCP_CONNECTION_IDLE_TIMEOUT_MS": "0",     # connections to single members last as long as the case does
                "MDB_MCP_CONNECTION_STRING": primary(self.uri)}
         if all(self.atlas):
             env["MDB_MCP_API_CLIENT_ID"], env["MDB_MCP_API_CLIENT_SECRET"] = self.atlas
         entry = installed(self.data)
         self.process = subprocess.Popen([_node(), str(entry)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, env=env, cwd=self.data, start_new_session=True)
+        self.starts += 1
         self.inbox = queue.Queue()
         threading.Thread(target=self._read, args=(self.process.stdout, self.inbox), daemon=True).start()
         self._request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
@@ -181,9 +183,6 @@ class Upstream:
         if any("error" in m for m in results):
             raise Unavailable("MongoDB's MCP server refused the request.")
         return [m["result"] for m in results]
-
-    def call(self, tool, args, seconds=30):
-        return self.calls([(tool, args)], seconds)[0]
 
     def calls(self, batch, seconds=30):
         """For each (tool, arguments): (structured result, None) or (None, short reason). TimeoutError means the outcome is unknown."""

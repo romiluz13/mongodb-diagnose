@@ -29,6 +29,9 @@ def digest(value):
 
 def number(value):
     """A finite number from plain JSON or MongoDB Extended JSON, else None."""
+    if isinstance(value, dict) and value.keys() == {"high", "low", "unsigned"}:    # a Long that the MCP server did not convert
+        high, low = value["high"], value["low"]
+        return (high << 32) + (low & 0xFFFFFFFF) if type(high) is int and type(low) is int else None
     if isinstance(value, dict) and len(value) == 1:
         tag, raw = next(iter(value.items()))
         if tag not in ("$numberLong", "$numberInt", "$numberDouble", "$numberDecimal"):
@@ -49,7 +52,10 @@ def date(value):
     if isinstance(value, dict):
         value = value.get("$date")
         if (ms := number(value)) is not None:
-            return datetime.fromtimestamp(ms / 1000, timezone.utc)
+            try:
+                return datetime.fromtimestamp(ms / 1000, timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                return None
     if not isinstance(value, str):
         return None
     try:
@@ -60,12 +66,16 @@ def date(value):
 
 
 def stamp(moment=None):
-    return (moment or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# An object ID, a UUID, a phone number or an address inside a name.
+_PRIVATE = re.compile(r"[0-9a-fA-F]{16,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|\d{9,}|\d{1,3}(?:[-.]\d{1,3}){3}")
 
 
 def label(value):
     """A database, collection or index name. Names are outside text: anything unusual becomes a hash."""
-    if isinstance(value, str) and re.fullmatch(r"[\w.$:+-]{1,120}", value):
+    if isinstance(value, str) and re.fullmatch(r"[\w.$:+-]{1,120}", value) and not _PRIVATE.search(value):
         return value
     return "unusual-name-" + digest(str(value))[:8]
 

@@ -15,6 +15,9 @@ from basics import Unavailable, check
 MAX_FILE = 64 << 20
 MAX_CHUNK = 64 << 20
 MAX_FILES = 200
+MAX_SAMPLES = 10_000      # in one chunk; the server writes 300
+MAX_SERIES = 400          # wanted series in one chunk; a real server has about 40
+MAX_POINTS = 2_000_000    # kept in memory. Past this, every second sample is dropped
 
 
 class Damaged(ValueError):
@@ -24,6 +27,14 @@ class Damaged(ValueError):
 def _cstring(data, at):
     end = data.index(b"\0", at)
     return data[at:end].decode("utf-8", "replace"), end + 1
+
+
+def _length(data, at, least=0):
+    """A stored length. A negative one would send the reader backwards, for ever."""
+    size = struct.unpack_from("<i", data, at)[0]
+    if size < least or at + size > len(data):
+        raise Damaged
+    return size
 
 
 def numbers(data, at=0, prefix=""):
@@ -43,7 +54,7 @@ def numbers(data, at=0, prefix=""):
             at += 8
         elif kind in (0x03, 0x04):
             yield from numbers(data, at, name + ".")
-            at += struct.unpack_from("<i", data, at)[0]
+            at += _length(data, at, 5)
         elif kind == 0x08:
             yield name, data[at]
             at += 1
@@ -59,9 +70,9 @@ def numbers(data, at=0, prefix=""):
             yield name + ".i", low
             at += 8
         elif kind in (0x02, 0x0D, 0x0E):
-            at += 4 + struct.unpack_from("<i", data, at)[0]
+            at += 4 + _length(data, at)
         elif kind == 0x05:
-            at += 5 + struct.unpack_from("<i", data, at)[0]
+            at += 5 + _length(data, at)
         elif kind == 0x07:
             at += 12
         elif kind == 0x13:
@@ -84,11 +95,13 @@ def chunk(data, wanted):
     size = struct.unpack_from("<i", raw)[0]
     first = list(numbers(raw))
     metrics, samples = struct.unpack_from("<II", raw, size)
-    if metrics != len(first) or samples > 100_000:
+    if metrics != len(first) or samples > MAX_SAMPLES:
         raise Damaged
     at, zeros, series, end = size + 8, 0, {}, len(raw)
     for name, value in first:
         keep = [value] if wanted(name) else None
+        if keep and len(series) >= MAX_SERIES:
+            raise Damaged
         left = samples
         while left:
             if zeros:                      # a run of zeros can cross from one metric into the next
@@ -132,12 +145,10 @@ def chunk(data, wanted):
 
 
 def documents(data):
-    """The outer documents: (type, start in ms, metric bytes or None). A torn last document ends the file."""
+    """The outer documents: (type, start in ms, metric bytes or None)."""
     at = 0
-    while at + 5 <= len(data):
-        size = struct.unpack_from("<i", data, at)[0]
-        if size < 5 or at + size > len(data):
-            return
+    while at < len(data):
+        size = _length(data, at, 5)
         start = kind = body = None
         inner, end = at + 4, at + size - 1
         while inner < end:
@@ -151,13 +162,13 @@ def documents(data):
                 kind = value if name == "type" else kind
                 inner += 4
             elif tag == 0x05:
-                length = struct.unpack_from("<i", data, inner)[0]
+                length = _length(data, inner)
                 body = data[inner + 5:inner + 5 + length]
                 inner += 5 + length
             elif tag in (0x03, 0x04):
-                inner += struct.unpack_from("<i", data, inner)[0]
+                inner += _length(data, inner, 5)
             else:
-                return
+                raise Damaged
         yield kind, start, body
         at += size
 
@@ -204,8 +215,9 @@ def files(folder):
 
 
 def read(folder, start=None, end=None):
-    """Return {path: [(second, value)]} in time order, and the names of files that could not be read."""
-    series, bad, newest = {}, [], 0
+    """Return {path: [(second, value)]} in time order, and the names of files that were damaged. What came before
+    the damage is kept."""
+    series, bad, newest, kept_points, step = {}, [], 0, 0, 1
     for path in files(folder):
         try:
             if not path.is_file():      # a running server replaces metrics.interim and deletes its oldest file
@@ -224,10 +236,15 @@ def read(folder, start=None, end=None):
                     if CLOCK.search(name):
                         continue
                     kept = series.setdefault(name, [])
-                    kept.extend((ms / 1000, v) for ms, v in zip(clock, row)
-                                if ms > last and (not start or ms / 1000 >= start) and (not end or ms / 1000 <= end))
+                    fresh = [(ms / 1000, v) for ms, v in zip(clock, row)
+                             if ms > last and (not start or ms / 1000 >= start) and (not end or ms / 1000 <= end)][::step]
+                    kept.extend(fresh)
+                    kept_points += len(fresh)
                 newest = max(newest, clock[-1])
-        except (Damaged, zlib.error, struct.error, ValueError, IndexError) as error:
+                if kept_points > MAX_POINTS:      # counters lose nothing by this, and levels only their shortest spikes
+                    series, step = {name: points[::2] for name, points in series.items()}, step * 2
+                    kept_points = sum(map(len, series.values()))
+        except (zlib.error, struct.error, ValueError, IndexError, RecursionError, OverflowError) as error:
             if type(error).__name__ == "Refused":
                 raise
             bad.append(path.name)
@@ -243,7 +260,7 @@ def _meaning(name):
     return None
 
 
-def summarise(series, bucket=None):
+def summarise(series):
     """Per metric: the usual level (median), the peak and when it happened, over short buckets."""
     rows, first, last = [], None, None
     for name, points in series.items():
@@ -256,7 +273,7 @@ def summarise(series, bucket=None):
             continue
         begin, finish = points[0][0], points[-1][0]
         first, last = min(first or begin, begin), max(last or finish, finish)
-        width = bucket or max(5, (finish - begin) / 60)
+        width = max(5, (finish - begin) / 60)
         groups = {}
         for moment, value in points:
             groups.setdefault(int((moment - begin) / width), []).append(value)
@@ -275,6 +292,8 @@ def timeline(folder, start=None, end=None):
     """What moved, how far from its usual level, and in which order. Order is a clue to cause, not proof."""
     series, bad = read(folder, start, end)
     rows, first, last = summarise(series)
+    if not rows:
+        raise Unavailable("Too few samples in that time window to tell a peak from the usual level. Use a window of at least ten seconds.")
     moved = []
     for row in rows:
         floor = 1 << 20 if row["unit"].startswith("bytes") else 1

@@ -31,6 +31,7 @@ class Gateway(unittest.TestCase):
         self.assertRegex(self.case["case"], r"^\d{8}T\d{6}Z")
         self.assertRegex(self.case["server_version"], r"^\d+\.\d+\.\d+")
         self.assertEqual(self.case["identity"], "replica set ID")
+        self.assertIn("can change data", self.case["warning"])      # the lab has no access control
 
     def test_survey_finds_the_missing_index_and_clears_the_harmless_scan(self):
         found = self.client.ok("survey", database="sample_mflix")

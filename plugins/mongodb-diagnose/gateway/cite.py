@@ -12,6 +12,7 @@ from basics import Unavailable, check
 MAX_PAGE = 12_000_000
 SITE = ("/docs/", "/company/blog/", "/legal/", "/products/")
 REPO = r"/(?:mongodb|mongodb-js)/[\w.-]+"
+RELEASED = r"/(?:main|master|[rv]?\d{1,4}(?:\.\d{1,4}){0,2}(?:-rc\d{1,3})?)/.+"      # a pull request's text is anyone's text
 PRIVATE = re.compile(r"(?:^|/)(?:\.[^/]*|.*(?:credential|secret|passwd|password|private[-_]?key|id_rsa|id_ed25519).*)(?:/|$)"
                      r"|\.(?:pem|p12|pfx|key|jks|kdbx|env)$", re.I)
 
@@ -26,8 +27,8 @@ def allowed(address):
     parts = urlsplit(address if ok else "")
     ok = ok and "//" not in parts.path and (
         parts.netloc == "www.mongodb.com" and parts.path.startswith(SITE) and parts.query in ("", "allTabs=true")
-        or parts.netloc == "raw.githubusercontent.com" and not parts.query and re.fullmatch(REPO + r"/[^/]+/.+", parts.path))
-    check(ok, "Only official pages can be cited: www.mongodb.com/docs, /company/blog, /legal and /products, or files of the mongodb and mongodb-js GitHub organisations.")
+        or parts.netloc == "raw.githubusercontent.com" and not parts.query and re.fullmatch(REPO + RELEASED, parts.path))
+    check(ok, "Only official pages can be cited: www.mongodb.com/docs, /company/blog, /legal and /products, or files on a main or release branch of the mongodb and mongodb-js GitHub organisations.")
     return address
 
 
@@ -74,7 +75,7 @@ class _Text(HTMLParser):
 
 def _plain(text):
     """Quotes are compared without Markdown emphasis, link targets or repeated spaces."""
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]{0,500})\]\([^)]{0,2000}\)", r"\1", text[:20_000])
     return " ".join(re.sub(r"[`*]", "", text).split())
 
 

@@ -27,9 +27,12 @@ def rules(spec):
 
 def indexes(d, database, collection):
     connections, unseen = d.members()
+    unseen = list(unseen)
     found, rows, on = {}, [], f"{database}.{label(collection)}"
     answers = d.many([(c, database, collection, [{"$indexStats": {}}]) for c in connections.values()], f"Indexes on {label(collection)}")
     for host, (listed, attempt) in zip(connections, answers):
+        if not listed:
+            unseen.append(d.alias(host))
         for row in listed or []:
             entry = found.setdefault(row.get("name"), {"name": label(row.get("name")), "keys": keys(row.get("key")),
                                                        "rules": rules(row.get("spec") or {}), "uses": [], "_facts": []})
@@ -49,7 +52,7 @@ def indexes(d, database, collection):
 
 
 def fields(d, database, collection):
-    data, why, _ = d._call("collection-schema", {"database": database, "collection": collection, "sampleSize": 50})
+    data, why, _ = d.call("collection-schema", {"database": database, "collection": collection, "sampleSize": 50})
     if data is None:
         raise Unavailable(f"Could not sample the fields: {why}.")
     found = {}
@@ -101,16 +104,20 @@ def operations(d):
             "read_this": "One moment on one member. Many connections from one client can mean it opens a new client per request."}
 
 
+KNOWN = re.compile(r"mongot|mongosh|mongodump|mongorestore|MongoDB (?:Shell|Compass|MCP Server|Automation Agent|Monitoring Module|CPS Module)|nodejs|PyMongo", re.I)
+
+
 def _client(key):
-    app = key.get("app")
-    if isinstance(app, str) and app.startswith("MongoDB MCP Server"):
-        return "MongoDB MCP Server (Diagnose uses it)"
-    name = app or key.get("driver") or "not named"
-    return name if isinstance(name, str) and re.fullmatch(r"[\w .:/()-]{1,60}", name) and not re.search(r"\d{4,}|@", name) else label(None)
+    """Whoever connects chooses this name, so only a known tool or a single plain word is shown."""
+    name = key.get("app") or key.get("driver") or "not-named"
+    if found := KNOWN.match(str(name)):
+        return found[0] + (" (Diagnose uses it)" if found[0] == "MongoDB MCP Server" else "")
+    first = str(name).partition("|")[0]
+    return first if re.fullmatch(r"[A-Za-z][\w-]{0,31}", first) and label(first) == first else label(f"{name} ")
 
 
 def warnings(d):
-    data, why, _ = d._call("mongodb-logs", {"type": "startupWarnings", "limit": 100}, cost="log")
+    data, why, _ = d.call("mongodb-logs", {"type": "startupWarnings", "limit": 100}, cost="log")
     if data is None:
         raise Unavailable(f"Could not read the startup warnings: {why}.")
     found = []
@@ -141,10 +148,14 @@ def _spaces(row):
     return [label(n) for n in ([names] if isinstance(names, str) else names) if isinstance(n, str)][:10]
 
 
+def _project(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{24}", value) else "not shown"
+
+
 def atlas(d, what, project=None, cluster=None, start=None, end=None):
     if what == "clusters":
         data = _atlas(d, "atlas-list-clusters", {"projectId": project} if project else {})
-        return {"clusters": [{"cluster": label(c.get("clusterName") or c.get("name")), "project": label(c.get("projectId") or data.get("projectId"))}
+        return {"clusters": [{"cluster": label(c.get("clusterName") or c.get("name")), "project": _project(c.get("projectId") or data.get("projectId"))}
                              for c in data.get("clusters") or [] if isinstance(c, dict)][:50]}
     check(isinstance(project, str) and re.fullmatch(r"[0-9a-f]{24}", project), "Give the project ID that atlas with what clusters shows.")
     if what == "events":
@@ -182,7 +193,7 @@ def atlas(d, what, project=None, cluster=None, start=None, end=None):
 
 
 def _atlas(d, tool, args):
-    data, why, _ = d._call_atlas(tool, args)
+    data, why, _ = d.call(tool, args, seconds=60, connection=None)
     if data is None:
         raise Unavailable(f"Atlas did not answer: {why}.")
     return data

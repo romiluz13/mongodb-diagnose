@@ -70,7 +70,6 @@ class Tools(unittest.TestCase):
         self.assertGreater(top["waiting_percent"], 50)
         self.assertIn("mostly waiting", top["reading"])
         self.assertNotIn("zzzz", json.dumps(found))
-        self.assertGreaterEqual(found["left_out"], 0)
 
     @staticmethod
     def _log():
@@ -85,7 +84,7 @@ class Tools(unittest.TestCase):
             found = offline.ok("flight_recorder", folder=f"{DATA}/diagnostic.data")
             moved = {m["metric"] for m in found["moved"]}
             self.assertLessEqual({"documents examined", "whole-collection reads", "time reads spent queued"}, moved)
-            self.assertEqual(found["unreadable_files"], [])
+            self.assertEqual(found["damaged_files"], [])
             self.assertIn("connection string", offline.error("survey", database="sample_mflix"))
         finally:
             offline.close()
@@ -169,7 +168,7 @@ class WholeCase(unittest.TestCase):
                  "fix": {"action": "Create the index `{ email: 1, date: -1 }`.", "risk": "It uses disk space and slows writes a little.",
                          "test": "Explain the same query on a staging copy.", "rollback": "Hide the index, then drop it.",
                          "verify": "Score the prediction after a busy period.",
-                         "predict": {"measure": "collection scans per read", "on": "sample_mflix.comments", "below": 0.05}}}
+                         "predict": {"measure": "collection scans per run", "on": "sample_mflix.comments", "shape": top["hash"], "below": 0.05}}}
         wrong = {**claim, "statement": "Lookups by email examined 41,079 documents."}
         self.assertIn('"41,079"', c.error("report", answer="Add one index.", claims=[wrong]))
         bare = {**claim, "title": "Test an index on { email: 1, date: -1 }"}

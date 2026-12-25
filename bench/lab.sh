@@ -4,7 +4,8 @@
 #   bench/lab.sh down    removes the container and its data, keeps the download
 set -euo pipefail
 home="${LAB_HOME:-$HOME/.cache/mongodb-diagnose-lab}" name=mongodb-diagnose-lab port="${LAB_PORT:-27098}"
-image=mongodb/mongodb-atlas-local:9.0.9
+image=mongodb/mongodb-atlas-local:9.0.9@sha256:23db2d006b786e51d1d290f99ab68421ad3c2fe99e16423d08414f9da2008ece
+sample=0410504b739610564c603a96f53380cc6dc67f4a3aea5eaa81cab4978d851c2e
 here="$(cd "$(dirname "$0")" && pwd)"
 
 case "${1:-}" in
@@ -12,6 +13,7 @@ case "${1:-}" in
     mkdir -p "$home/data" "$home/server"
     if [ ! -f "$home/sampledata.archive" ]; then
       curl -fsSL -o "$home/download" https://atlas-education.s3.amazonaws.com/sampledata.archive
+      echo "$sample  $home/download" | shasum -a 256 -c --quiet || { echo "The sample data is not the file these tests were written for." >&2; exit 1; }
       mv "$home/download" "$home/sampledata.archive"
     fi
     cp "$here/../plugins/mongodb-diagnose/server/"package*.json "$home/server/"

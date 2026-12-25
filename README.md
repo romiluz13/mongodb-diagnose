@@ -54,8 +54,8 @@ You get `BRIEF.md` with the answer, the fix and how sure it is, `FIX-PLAN.md` wi
 - 🕰️ **It reads the flight recorder.** MongoDB samples itself every second and keeps it on disk. Diagnose shows what moved, when and in which order, from before anyone looked.
 - ⏳ **It separates working from waiting.** Across every member it can reach, because reads on a secondary leave nothing on the primary.
 - ⚖️ **It judges advice.** `referee` answers "drop this index" or "create that one" with *don't*, *not proven*, *worth testing* or *looks safe to hide*. It never says "safe to drop".
-- 🎯 **Its fixes can be wrong, in public.** A fix can predict a number. After you apply it, `score` says whether the prediction was met, missed or cannot be judged.
-- 🔒 **Values stay home.** Query values, documents, log lines and host names do not reach the assistant. Running a query needs your yes, each time.
+- 🎯 **Its fixes can be wrong, in public.** A fix can predict a number for the query it helps. After you apply it, `score` says whether the prediction was met, missed or cannot be judged.
+- 🔒 **Values stay home.** Query values, documents, log lines and host names do not reach the assistant. Running a query shows it to you and needs your yes, each time. The one exception is a sample of 50 documents to learn field names, which stays inside the gateway.
 
 ## Compared with plain Claude
 
@@ -67,7 +67,7 @@ Both made the right decision every time. If you already know which query to look
 
 ## Limits
 
-This is a beta. The tests run on one real MongoDB 9.0.9 replica set with one member, and the plugin has been used on a real three-member Atlas cluster. The Atlas API tools (Performance Advisor, metrics, events) and sharded clusters have not been tested on real deployments. [The design notes](docs/design.md) list every limit and the reason behind each choice.
+This is a beta. The tests run on one real MongoDB 9.0.9 replica set with one member. There are no mocks, and the plugin has been used on a real three-member Atlas cluster. The Atlas API tools (Performance Advisor, metrics, events) and sharded clusters have not been tested on real deployments. [The design notes](docs/design.md) list every limit and the reason behind each choice.
 
 Coming from 1.x or the 2.0 alpha? The hooks, the terminal approval and the run folders are gone. Old run folders stay as they are and are not read.
 

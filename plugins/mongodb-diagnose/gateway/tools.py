@@ -1,4 +1,5 @@
 """The complete list of what the assistant may ask for."""
+import json
 import os
 import re
 from datetime import timezone
@@ -11,8 +12,8 @@ import reads
 import report
 import score
 import slowlog
-from basics import Refused, Unavailable, check, date, show, stamp
-from casefile import STATUSES, Case
+from basics import Unavailable, check, date, label, show, stamp
+from casefile import STATUSES, Case, signing_key
 from deployment import WRITERS, Deployment, collection_name, database_name
 from referee import Referee
 from survey import Survey
@@ -41,7 +42,7 @@ LISTED = [
     tool("survey", "Survey a database", "One sweep that ranks what costs time, separates queries that work from queries that wait, and clears things that only look alarming.",
          DB, ["database"]),
     tool("read", "Read one thing", "indexes: keys, rules and uses per member. fields: field names and types, never values. operations: what runs now and who is connected. "
-         "warnings: what the server complained about at startup.",
+         "warnings: what the server complained about at startup. fields samples 50 documents inside the gateway to learn the names.",
          {"what": {**TEXT, "enum": ["indexes", "fields", "operations", "warnings"]}, **COLL}, ["what"]),
     tool("explain", "Explain a query", "The plan MongoDB chooses for a real query. Accepts dates, ObjectIds, $in, $lookup, $group, $search and the rest of a normal read, "
          "in Extended JSON. Does not run the query unless run is true, and then a person is asked first.",
@@ -73,7 +74,7 @@ LISTED = [
          {"answer": {**TEXT, "description": "One sentence: what is wrong and what to do"}, "claims": {"type": "array", "items": OBJECT, "description":
           "Each: kind (finding, opportunity, hypothesis, limitation), title, statement, severity (critical, high, medium, low, info), confidence (high, medium, low), "
           "evidence [IDs], disproof {test, outcome (survived, inconclusive, refuted), evidence from another read; not needed for a limitation}, and optionally fix {action, risk, test, rollback, verify, documents [D IDs], "
-          "predict {measure ('average read time' in ms, or 'collection scans per read'), on 'database.collection', below}}"}}, ["answer", "claims"]),
+          "predict {measure ('average time' in ms, or 'collection scans per run'), on 'database.collection', shape (the hash survey shows), below}}"}}, ["answer", "claims"]),
     tool("score", "Score a prediction", "After a person applies a fix: call with step applied at that moment, and with step check later. Says prediction met, missed or inconclusive.",
          {"case": TEXT, "prediction": {**TEXT, "description": "P1, P2, ..."}, "step": {**TEXT, "enum": ["applied", "check"]}}, ["case", "prediction", "step"]),
 ]
@@ -100,7 +101,7 @@ def _validate(name, arguments):
 
 def _line(value, name, limit=300):
     check(isinstance(value, str) and value.strip() and len(value) <= limit and value.isprintable(), f"{name} is one line of 1 to {limit} characters.")
-    check(not re.search(r"mongodb(?:\+srv)?://|password\s*[:=]", value, re.I), f"{name} must not contain a connection string or password.")
+    check(not re.search(r"\w+://|\bwww\.|\S@\w|password\s*[:=]", value, re.I), f"{name} must not contain a link, an address, a connection string or a password.")
     return value.strip()
 
 
@@ -129,8 +130,15 @@ class Desk:
 
     def call(self, name, arguments):
         _validate(name, arguments)
-        known = set(self.case.facts) if self.case else set()
-        result = getattr(self, "do_" + name)(**arguments)
+        known, gaps = set(self.case.facts) if self.case else set(), len(self.case.gaps) if self.case else 0
+        try:
+            result = getattr(self, "do_" + name)(**arguments)
+        except (Unavailable, TimeoutError) as problem:
+            # The report must admit every read that failed, also one that the assistant forgets to mention.
+            if self.case and len(self.case.gaps) == gaps and name not in ("open", "cite", "score"):
+                about = [name, arguments.get("what"), *(label(arguments[k]) for k in ("database", "collection") if k in arguments)]
+                self.case.gap(" ".join(filter(None, about)) + f": {str(problem) or 'no answer in time'}")
+            raise
         if name in WITH_FACTS:
             new = [f for k, f in self.case.facts.items() if k not in known]
             result["facts"] = {f["id"]: f"{f['metric'].partition(' (')[0]} = {show(f['value'])} {f['unit']}" for f in new[:60]}
@@ -139,8 +147,11 @@ class Desk:
     def _connected(self):
         check(self.uri, "This needs a database, and no connection string is set. " + CONNECT)
         check(self.deployment is not None and self.case.identity, "Open a case first.")
-        self.deployment.gaps = self.gaps
         return self.deployment
+
+    def _place(self, database, collection):
+        database, collection = database_name(database), collection_name(collection)
+        return database, self.deployment.real_name(database, collection)
 
     def _open_case(self):
         check(self.case is not None, "Open a case first.")
@@ -152,8 +163,9 @@ class Desk:
         check((goal is None) != (resume is None), "Give a goal for a new case, or resume with a case ID.")
         if goal is not None:
             goal = _line(goal, "goal")
-        case = Case.load(self.project, resume) if resume else Case.create(self.project, goal)
-        self.case, self.deployment, self.gaps = case, None, []
+        key = signing_key(self.data)
+        case = Case.load(self.project, resume, key) if goal is None else Case.create(self.project, goal, key)
+        self.case, self.deployment = case, None
         if not self.uri:
             return {"case": case.name, "connected": False, "folder": str(case.folder), "note": case.note(),
                     "next": "No connection string is set, so only slow_log with a file, flight_recorder and cite work. " + CONNECT}
@@ -167,7 +179,7 @@ class Desk:
             check(identity["deployment"] == case.identity["deployment"], "This connection reaches a different deployment than the case. Open a new case.")
         else:
             case.add("identity", {**identity, "server_version": deployment.version(), "opened": stamp()})
-        self.deployment, self.gaps = deployment, deployment.gaps
+        self.deployment = deployment
         writers = [r for r in roles if WRITERS.search(r)]
         result = {"case": case.name, "connected": True, "folder": str(case.folder), "server_version": case.identity["server_version"],
                   "identity": case.identity["kind"], "answering_member": deployment.alias(deployment.host), "members": len(deployment.hosts) or None,
@@ -176,7 +188,10 @@ class Desk:
         if writers:
             result["warning"] = (f"This user can change data ({', '.join(writers)}). Diagnose only reads, but a separate user with clusterMonitor and read roles "
                                  "is the real protection. Tell the person.")
-        if resume:
+        elif not roles:
+            result["warning"] = ("The server names no roles for this connection. Access control may be off, and then anyone who can reach the server can change data. "
+                                 "Tell the person, and check with read warnings.")
+        if goal is None:
             result["note"] = case.note()
         return result
 
@@ -185,7 +200,7 @@ class Desk:
         if facts:
             check(all(f in case.facts for f in facts), "One of those facts is not in this case.")
             return {"facts": [case.fact_line(f) for f in facts]}
-        return {"note": case.note(), "last_facts": [case.fact_line(f) for f in list(case.facts)[-12:]], "not_assessed": self.gaps[-8:]}
+        return {"note": case.note(), "last_facts": [case.fact_line(f) for f in list(case.facts)[-12:]], "not_assessed": case.gaps[-8:]}
 
     def do_survey(self, database):
         d = self._connected()
@@ -195,7 +210,7 @@ class Desk:
         d = self._connected()
         if what in ("indexes", "fields"):
             check(database and collection, f"{what} needs database and collection.")
-            return getattr(reads, what)(d, database_name(database), collection_name(collection))
+            return getattr(reads, what)(d, *self._place(database, collection))
         check(database is None and collection is None, f"{what} covers the whole server. Leave out database and collection.")
         return getattr(reads, what)(d)
 
@@ -208,18 +223,20 @@ class Desk:
 
     def do_explain(self, database, collection, run=False, **query):
         d = self._connected()
-        database, collection = database_name(database), collection_name(collection)
+        database, collection = self._place(database, collection)
         explain.method(query)
         if run:
-            answer = self.ask(f"Diagnose wants to run one query on {database}.{collection}, once, to measure it. It reads only, and stops after 10 seconds. "
-                              "On a busy server it adds load.", "Run this query once")
-            check(answer is not None, "Running a query needs a yes from a person, and this app cannot ask one. Use explain without run.")
-            check(answer, "The person said no to running the query. Do not ask again. Use explain without run.")
+            text = json.dumps(query)
+            answer = self.ask(f"Diagnose wants to run one query on {label(database)}.{label(collection)}, once, to measure it. It reads only, and stops after 10 seconds. "
+                              f"On a busy server it adds load.\n\nThe query: {text[:700]}{' ... (shortened)' if len(text) > 700 else ''}", "Run this query once")
+            check(answer != "cannot ask", "Running a query needs a yes from a person, and this app cannot ask one. Use explain without run.")
+            check(answer != "no answer", "Nobody answered the question, so the query did not run. That is not a no. Use explain without run, and say in the report what was not measured.")
+            check(answer == "yes", "The person said no to running the query. Do not ask again. Use explain without run.")
         return explain.run(d, database, collection, query, run)
 
     def do_referee(self, database, collection, action, index=None, keys=None, quiet_days=None):
         d = self._connected()
-        judge = Referee(d, database_name(database), collection_name(collection))
+        judge = Referee(d, *self._place(database, collection))
         if action == "drop":
             check(index is not None and keys is None, "To judge a drop, give the index name.")
             check(quiet_days is None or 0 < quiet_days <= 400, "quiet_days is 1 to 400.")
@@ -234,7 +251,7 @@ class Desk:
             return slowlog.summary(groups, seen, case.record, "slow query log")
         d = self._connected()
         # The server returns the oldest lines first, so a small limit would show old news.
-        data, why, attempt = d._call("mongodb-logs", {"type": "global", "limit": 1024}, cost="log")
+        data, why, attempt = d.call("mongodb-logs", {"type": "global", "limit": 1024}, cost="log")
         if data is None:
             raise Unavailable(f"Could not read the server's log: {why}. A copied log file works too.")
         groups, seen = slowlog.analyse(data.get("logs") or [])
@@ -259,7 +276,7 @@ class Desk:
         facts = case.record(rows)
         return {"window": span, "moved": [{"metric": r["metric"], "usual": f"{show(r['usual'])} {r['unit']}", "peak": f"{show(r['peak'])} {r['unit']}",
                                            "peak_at": ftdc.moment(r["peak_at"]), "evidence": [f["id"] for f in facts[2 * i:2 * i + 2]]} for i, r in enumerate(moved)],
-                "steady": [r["metric"] for r in steady], "unreadable_files": bad,
+                "steady": [r["metric"] for r in steady], "damaged_files": [label(name) for name in bad],
                 "read_this": "Listed in the order the peaks came. What peaked first is a clue to the cause, not proof. Narrow the window with start and end."}
 
     def do_cite(self, url=None, quote=None, file=None, start=None, end=None):
@@ -290,7 +307,7 @@ class Desk:
                        "percent": lambda: (100 * values[0] / values[1], "%")}[operation]()
         windows = list(dict.fromkeys(r["window"] for r in rows))
         sources = ", ".join(dict.fromkeys(r["source"] for r in rows))
-        made = case.record([{"metric": report.Writer(case).prose(name, "name", 120), "value": round(value, 4), "unit": unit, "on": rows[0]["on"], "member": rows[0]["member"],
+        made = case.record([{"metric": report.Writer(case).fill(name, "name", 120), "value": round(value, 4), "unit": unit, "on": rows[0]["on"], "member": rows[0]["member"],
                              "window": windows[0] if len(windows) == 1 else "different windows: " + " and ".join(windows), "source": sources}])
         return {"fact": case.fact_line(made[0]["id"])}
 
@@ -298,28 +315,27 @@ class Desk:
         case = self._open_case()
         check(all(e in case.facts or e in case.citations for e in evidence), "One of those evidence IDs is not in this case.")
         check(status != "accepted" or evidence, "An accepted cause needs evidence.")
-        case.decide(claim=_line(claim, "claim"), status=status, why=_line(why, "why", 500), evidence=evidence)
+        case.add("decision", {"claim": _line(claim, "claim"), "status": status, "why": _line(why, "why", 500), "evidence": evidence})
         return {"note": case.note()}
 
     def do_report(self, answer, claims):
         case = self._open_case()
         identity = case.identity or {}
         meta = {"deployment": identity.get("deployment", "files only"), "server_version": identity.get("server_version", "not connected"),
-                "written": stamp(), "not_assessed": list(self.gaps)}
+                "written": stamp(), "not_assessed": list(case.gaps)}
         data = report.build(case, answer, claims, meta)
         predictions = [c["fix"]["predict"] for c in data["claims"] if "predict" in c.get("fix", {})]
         # The starting counters are stored with the case, not in the report people share.
-        stored = [{**p, "report": score.snapshot(self._connected(), p["on"])} for p in predictions]
+        stored = [{**p, "report": score.ready(score.snapshot(self._connected(), p["on"], p["shape"]))} for p in predictions]
         files = report.files(data)
-        case.publish(files)
+        case.add("report", {"predictions": stored, "files": sorted(files)}, files)
         report.verify(case.folder)
-        case.add("report", {"predictions": stored, "files": sorted(files)})
         return {"folder": str(case.folder), "files": ["BRIEF.md", "REPORT.md", "FIX-PLAN.md"], "claims": len(data["claims"]),
                 "predictions": [p["id"] for p in predictions], "next": "Show the person BRIEF.md. A person decides and applies any change."}
 
     def do_score(self, case, prediction, step):
         check(self.uri, "Scoring needs the database connection.")
-        saved = Case.load(self.project, case)
+        saved = Case.load(self.project, case, signing_key(self.data))
         found = next((p for p in saved.predictions if p["id"] == prediction), None)
         check(found, "That case has no such prediction. It has: " + (", ".join(p["id"] for p in saved.predictions) or "none") + ".")
         if self.upstream is None:
@@ -328,11 +344,11 @@ class Desk:
         deployment = Deployment(self.upstream, scratch)
         identity, _ = deployment.identify()
         check(identity["deployment"] == saved.identity["deployment"], "This connection reaches a different deployment than the case.")
-        now = score.snapshot(deployment, found["on"])
+        now = score.snapshot(deployment, found["on"], found["shape"])
         applied = [m for m in saved.marks if m["kind"] == "mark" and m["prediction"] == prediction]
         if step == "applied":
             saved.add("mark", {"prediction": prediction, "snapshot": now})
-            return {"recorded": now["taken"], "next": f"Come back after at least {score.ENOUGH} reads, ideally a full busy period, and call score with step check."}
+            return {"recorded": now["taken"], "next": f"Come back after at least {score.ENOUGH} runs of the query, ideally a full busy period, and call score with step check."}
         check(applied, "First call score with step applied at the moment the fix goes live.")
         result = score.judge(found, found["report"], applied[-1]["snapshot"], now)
         saved.add("score", {"prediction": prediction, **result})
@@ -343,11 +359,11 @@ class _Uncounted:
     """A finished case takes no new reads. Scoring makes a few of its own and stores only the result."""
 
     def __init__(self, case):
-        self.identity = case.identity
+        self.identity, self.gaps = case.identity, []
 
     @staticmethod
-    def attempts_for(cost, whats, call):
+    def send(cost, whats, call):
         return [(result, why, "score") for result, why in call()]
 
-
-__all__ = ["Desk", "INSTRUCTIONS", "LISTED", "Refused"]
+    def gap(self, line):
+        self.gaps.append(line)

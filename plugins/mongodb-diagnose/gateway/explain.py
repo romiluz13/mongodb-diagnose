@@ -16,7 +16,7 @@ def _walk(value, depth=0):
     check(depth <= 40, "The query is nested too deeply.")
     if isinstance(value, dict):
         for key, item in value.items():
-            check(key not in FORBIDDEN, f"{key} is not a read that Diagnose allows.")
+            check(key not in FORBIDDEN and not key.startswith("$_internal"), f"{key} is not a read that Diagnose allows.")
             yield key, item
             yield from _walk(item, depth + 1)
     elif isinstance(value, list):
@@ -43,7 +43,7 @@ def _pipeline(stages):
 
 def method(arguments):
     """The official server's explain takes only filter, projection, sort and limit for a find.
-    A find with skip, hint or collation is explained as the aggregation MongoDB would plan the same way."""
+    A find with skip is explained as the aggregation MongoDB would plan the same way."""
     pipeline, query = arguments.get("pipeline"), arguments.get("filter")
     check((pipeline is None) != (query is None), "Give either a filter (for a find) or a pipeline (for an aggregation).")
     check(len(json.dumps(arguments)) <= 65536, "The query is larger than 64 KB.")
@@ -57,7 +57,7 @@ def method(arguments):
         check(isinstance(arguments.get(key, {}), dict), f"{key} is an object.")
     for key in ("limit", "skip"):
         value = arguments.get(key, 0)
-        check(type(value) is int and 0 <= value <= 1_000_000, f"{key} is a whole number.")
+        check(type(value) is int and 0 <= value < 2 ** 31, f"{key} is a whole number.")
     if arguments.get("skip"):
         stages = [{"$match": query}]
         stages += [{"$sort": arguments["sort"]}] if arguments.get("sort") else []
@@ -70,76 +70,91 @@ def method(arguments):
 
 
 CHILDREN = ("queryPlan", "inputStage", "outerStage", "innerStage", "thenStage", "elseStage", "winningPlan", "queryPlanner", "$cursor")
+JOINS = {"$lookup", "$graphLookup"}      # MongoDB does not plan the other side of these until the query runs
 
 
-def stages(plan):
-    """Every stage of the chosen plan from the top down, through $cursor, shards and sorts. Rejected plans are not walked."""
-    found = []
+class Plan:
+    """What an explain says: the chosen stages from the top down, and the work, wherever this version puts them.
+    Reads that MongoDB leaves out of the plan are kept in `unplanned`, so that silence is not taken for "no scan"."""
 
-    def visit(node):
+    def __init__(self, tree):
+        self.stages, self.unplanned = [], []
+        self.docs = self.keys = self.time = self.scans = 0
+        self.returned, self.counted, self.stopped = None, False, False
+        self.visit(tree)
+        if isinstance(tree, dict):
+            steps = tree.get("stages")
+            last = steps[-1] if isinstance(steps, list) and steps and isinstance(steps[-1], dict) else {}
+            whole = tree.get("executionStats") or {}
+            self.returned = number(last.get("nReturned", whole.get("nReturned") if not steps else None))
+        self.names = [s["stage"] for s in self.stages]
+
+    def visit(self, node):
         if isinstance(node, list):
             for item in node:
-                visit(item)
-        elif isinstance(node, dict):
-            if isinstance(node.get("stage"), str):
-                found.append(node)
-            pipeline = node.get("stages")
-            for part in pipeline if isinstance(pipeline, list) else []:
-                if isinstance(part, dict):
-                    name = next((k for k in part if k.startswith("$")), None)
-                    if name and name != "$cursor":
-                        found.append({"stage": name})
-                    visit(part.get("$cursor"))
-            for key in CHILDREN:
-                visit(node.get(key))
-            for key in ("inputStages", "shards"):
-                value = node.get(key)
-                visit(list(value.values()) if isinstance(value, dict) else value)
+                self.visit(item)
+        if not isinstance(node, dict):
+            return
+        if isinstance(node.get("stage"), str):
+            self.stages.append(node)
+        self.count(node.get("executionStats"))
+        if isinstance(node.get("stages"), list):
+            self.pipeline(node["stages"])
+        for key in CHILDREN:
+            self.visit(node.get(key))
+        for key in ("inputStages", "shards"):
+            value = node.get(key)
+            self.visit(list(value.values()) if isinstance(value, dict) else value)
 
-    visit(plan)
-    return found
+    def pipeline(self, steps):
+        """An aggregation lists its first stage first. The top of a plan is the last one."""
+        for step in reversed(steps):
+            name = next((k for k in step if k.startswith("$")), None) if isinstance(step, dict) else None
+            if name is None:
+                continue
+            self.time = max(self.time, number(step.get("executionTimeMillisEstimate")) or 0)
+            if name == "$cursor":
+                self.visit(step["$cursor"])
+                continue
+            self.stages.append({"stage": name})
+            inner = step[name]
+            if name in JOINS:
+                if number(step.get("totalDocsExamined")) is None:
+                    self.unplanned.append(name)
+                else:
+                    self.docs += number(step["totalDocsExamined"])
+                    self.keys += number(step.get("totalKeysExamined")) or 0
+                    self.scans += number(step.get("collectionScans")) or 0
+            elif name == "$unionWith" and isinstance(inner, dict) and isinstance(inner.get("pipeline"), list):
+                self.pipeline(inner["pipeline"])
+            elif name == "$facet" and isinstance(inner, dict):
+                for branch in inner.values():
+                    self.pipeline(branch if isinstance(branch, list) else [])
 
-
-def totals(plan):
-    """Sum the execution counters wherever this server version puts them."""
-    rows = []
-
-    def visit(node):
-        if isinstance(node, dict):
-            stats = node.get("executionStats")
-            if isinstance(stats, dict) and number(stats.get("totalDocsExamined")) is not None:
-                rows.append(stats)
-                return
-            for key in ("stages", "shards", "$cursor"):
-                visit(node.get(key))
-            if isinstance(node.get("shards"), dict):
-                for value in node["shards"].values():
-                    visit(value)
-        elif isinstance(node, list):
-            for item in node:
-                visit(item)
-
-    visit(plan)
-    if not rows:
-        return None
-    return {k: (max if k == "executionTimeMillis" else sum)(number(r.get(k)) or 0 for r in rows)
-            for k in ("totalDocsExamined", "totalKeysExamined", "nReturned", "executionTimeMillis")}
+    def count(self, stats):
+        if not isinstance(stats, dict) or number(stats.get("totalDocsExamined")) is None:
+            return
+        self.counted = True
+        self.docs += number(stats["totalDocsExamined"])
+        self.keys += number(stats.get("totalKeysExamined")) or 0
+        self.time = max(self.time, number(stats.get("executionTimeMillis")) or 0)
+        self.stopped = self.stopped or stats.get("executionSuccess") is False
 
 
 def run(deployment, database, collection, arguments, execute):
     form = method(arguments)
-    data, why, attempt = deployment._call(
+    data, why, attempt = deployment.call(
         "explain", {"database": database, "collection": collection, "method": [form],
                     "verbosity": "executionStats" if execute else "queryPlanner"},
         cost="run" if execute else "explain", seconds=20)
-    check(data is not None, f"MongoDB did not explain the query: {why}.")
-    plan = data.get("explainResult") or {}
-    found = stages(plan)
-    names = [s["stage"] for s in found]
+    check(data is not None, f"MongoDB did not {'finish' if execute else 'explain'} the query: {why}.")
+    tree = data.get("explainResult") or {}
+    plan = Plan(tree)
+    names = plan.names
     used = [{"name": label(s.get("indexName", "")), "keys": keys(s.get("keyPattern")), "multikey": s.get("isMultiKey") is True}
-            for s in found if s["stage"] in ("IXSCAN", "COUNT_SCAN", "DISTINCT_SCAN", "EXPRESS_IXSCAN", "TEXT_MATCH", "GEO_NEAR_2DSPHERE")]
+            for s in plan.stages if s["stage"] in ("IXSCAN", "COUNT_SCAN", "DISTINCT_SCAN", "EXPRESS_IXSCAN", "TEXT_MATCH", "GEO_NEAR_2DSPHERE")]
     on = f"{database}.{label(collection)}"
-    member = deployment.alias(_host(plan) or deployment.host)
+    member = deployment.alias(_host(tree) or deployment.host)
     source = f"{attempt} explain"
 
     def row(metric, value, unit):
@@ -148,24 +163,32 @@ def run(deployment, database, collection, arguments, execute):
     rows = [row("chosen plan", " < ".join(names) or "not shown", "plan")]
     if used:
         rows.append(row("indexes used", ", ".join(dict.fromkeys(u["name"] for u in used)), "index"))
-    counts = totals(plan) if execute else None
-    if counts:
-        rows += [row("documents examined", counts["totalDocsExamined"], "documents"), row("index keys examined", counts["totalKeysExamined"], "keys"),
-                 row("documents returned", counts["nReturned"], "documents"), row("run time", counts["executionTimeMillis"], "ms")]
+    counts = []
+    if execute and plan.counted:
+        counts = [("documents_examined", plan.docs, "documents"), ("keys_examined", plan.keys, "keys"), ("run_time", plan.time, "ms")]
+        if plan.returned is not None and not plan.stopped:
+            counts.insert(2, ("documents_returned", plan.returned, "documents"))
+        rows += [row(name.replace("keys", "index keys").replace("_", " ") + (" before it was stopped" if plan.stopped else ""), value, unit)
+                 for name, value, unit in counts]
     facts = deployment.case.record(rows)
-    result = {"plan": names, "indexes": used, "evidence": [f["id"] for f in facts], "reads_whole_collection": "COLLSCAN" in names,
+    scans = "COLLSCAN" in names or plan.scans > 0
+    result = {"plan": names, "indexes": used, "evidence": [f["id"] for f in facts],
+              "reads_whole_collection": None if plan.unplanned and not scans else scans,
               "sorts_in_memory": "SORT" in names or "$sort" in names,
               "read_this": "The planner chose this plan for these values. It is not a measurement of time." if not execute else
+              "MongoDB stopped this query at the 10-second limit. It would have done more work than these numbers show." if plan.stopped else
               "One run on one member, possibly with a warm cache."}
-    if counts:
-        for key, fact in zip(("documents_examined", "keys_examined", "documents_returned", "run_time"), facts[-4:]):
-            result[key] = {"value": fact["value"], "unit": fact["unit"], "fact": fact["id"]}
+    if plan.unplanned:
+        result["not_shown"] = (f"MongoDB does not show how {', '.join(dict.fromkeys(plan.unplanned))} reads the other collection. "
+                               "Explain a find on that collection by the joined field, or use run.")
+    for (name, _, _), fact in zip(counts, facts[len(facts) - len(counts):]):
+        result[name] = {"value": fact["value"], "unit": fact["unit"], "fact": fact["id"]}
     return result
 
 
-def _host(plan):
-    if isinstance(plan, dict):
-        info = plan.get("serverInfo")
+def _host(tree):
+    if isinstance(tree, dict):
+        info = tree.get("serverInfo")
         if isinstance(info, dict) and isinstance(info.get("host"), str):
             return f"{info['host']}:{info.get('port', 27017)}"
     return None

@@ -1,51 +1,63 @@
-"""Did the fix do what the report said it would? Compare counters from the moment it was applied."""
+"""Did the fix do what the report said it would? Compare one query shape's own counters from the moment the fix was applied.
+
+Collection totals would not do: statistics commands, Diagnose's included, count as reads and dilute every average.
+"""
 from basics import check, date, number, show, stamp
+from deployment import collection_name, database_name
 from report import MEASURES
 
 ENOUGH = 30
 
 
-def snapshot(deployment, on):
+def snapshot(deployment, on, shape):
+    """The shape's counters on every member that can be reached."""
     database, collection = on.split(".", 1)
-    rows, _ = deployment.statistics(database, collection)
-    check(rows, f"Could not read counters for {on}.")
-    check(len(rows) == 1, "Predictions are not supported on sharded collections yet.")
-    reads = (rows[0].get("latencyStats") or {}).get("reads") or {}
-    starts, _ = deployment.indexes(database, collection)
-    # The _id index's counter starts when the member does, so it reveals a restart that the totals would hide.
-    start = next((r["accesses"].get("since") for r in starts or [] if r.get("name") == "_id_" and r.get("accesses")), None)
-    return {"on": on, "member": deployment.alias(rows[0].get("host")), "started": stamp(date(start)) if date(start) else "",
-            "latency": (number(reads.get("latency")) or 0) / 1000, "ops": number(reads.get("ops")) or 0,
-            "scans": number(rows[0].get("scans")) or 0, "taken": stamp()}
+    connections, _ = deployment.members()
+    members = {}
+    found = deployment.shapes(database_name(database), collection_name(collection), limit=1000, connections=tuple(connections.values()))
+    for host, (rows, _, _) in zip(connections, found):
+        same = [r for r in rows or [] if str((r.get("_id") or {}).get("hash")).startswith(shape)]
+        if same:
+            firsts = [d for d in (date(r.get("first")) for r in same) if d]
+            members[deployment.alias(host)] = {
+                "since": stamp(min(firsts)) if firsts else "", "runs": sum(number(r.get("count")) or 0 for r in same),
+                "scans": sum(number(r.get("scans")) or 0 for r in same), "millis": sum(number(r.get("micros")) or 0 for r in same) / 1000}
+    return {"on": on, "members": members, "taken": stamp()}
 
 
-def between(before, after, measure):
-    """Average over the window between two snapshots, or a reason why there is none."""
-    if before["member"] != after["member"]:
-        return None, "the two readings come from different members"
-    if not after["started"] or before["started"] != after["started"]:
-        return None, "the member restarted, so its counters began again"
-    top, bottom = MEASURES[measure]
-    ops = after[bottom] - before[bottom]
-    if ops < 0 or after[top] < before[top]:
-        return None, "the counters went backwards"
-    if ops < ENOUGH:
-        return None, f"only {show(ops)} reads in the window; {ENOUGH} are needed"
-    return (after[top] - before[top]) / ops, ""
+def between(before, after, counted):
+    """(average per run in the window, None), or (None, why there is none)."""
+    runs = total = 0
+    for member, start in before["members"].items():
+        end = after["members"].get(member)
+        if end is None or end["since"] != start["since"] or end["runs"] < start["runs"] or end[counted] < start[counted]:
+            return None, f"{member} dropped or restarted its statistics for this query"
+    for member, end in after["members"].items():
+        start = before["members"].get(member, {"runs": 0, counted: 0})
+        runs += end["runs"] - start["runs"]
+        total += end[counted] - start[counted]
+    if runs < ENOUGH:
+        return None, f"only {show(runs)} counted runs of this query in the window; {ENOUGH} are needed"
+    return total / runs, None
 
 
 def judge(prediction, report, applied, now):
-    measure = prediction["measure"]
-    after, why = between(applied, now, measure)
+    counted, unit = MEASURES[prediction["measure"]]
+    after, why = between(applied, now, counted)
     if after is None:
         return {"result": "inconclusive", "why": why}
-    before, _ = between(report, applied, measure)
+    before, _ = between(report, applied, counted)
     basis = "the time between the report and the change"
     if before is None:
-        top, bottom = MEASURES[measure]
-        before, basis = report[top] / report[bottom] if report[bottom] else None, "the whole time before the report, which may be a different mix of work"
-    result = "prediction met" if after < prediction["below"] else "prediction missed"
-    return {"result": result, "measure": measure, "on": prediction["on"], "expected_below": prediction["below"], "after": round(after, 3),
-            "before": round(before, 3) if before is not None else None, "before_covers": basis,
-            "window": f"{applied['taken']} to {now['taken']}",
+        runs = sum(m["runs"] for m in report["members"].values())
+        before = sum(m[counted] for m in report["members"].values()) / runs if runs else None
+        basis = "the whole time before the report, which may be a different mix of work"
+    return {"result": "prediction met" if after < prediction["below"] else "prediction missed", "measure": prediction["measure"], "unit": unit,
+            "on": prediction["on"], "expected_below": prediction["below"], "after": round(after, 3),
+            "before": round(before, 3) if before is not None else None, "before_covers": basis, "window": f"{applied['taken']} to {now['taken']}",
             "read_this": "This shows the number changed after the fix. Other changes in the same window could have helped or hidden it."}
+
+
+def ready(taken):
+    check(taken["members"], "The statistics hold no runs of that query shape now, so a prediction about it could never be scored. Leave out predict.")
+    return taken

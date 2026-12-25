@@ -3,16 +3,25 @@ import json
 import re
 
 from basics import Refused, check, digest, show
+from deployment import collection_name, database_name
 
 KINDS = ("finding", "opportunity", "hypothesis", "limitation")
 LEVELS = ("critical", "high", "medium", "low", "info")
-WORDS = re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
-                   r"hundreds?|thousands?|millions?|billions?|half|halved?|twice|doubled?|tripled?|tenfold)\b", re.I)
-# Digits that are names, not measurements: orders_v2, p95, M10, MongoDB 8.0, F12, version 9.0.9.
-NAMES = re.compile(r"\b(?:MongoDB|version|series|FCV|Node(?:\.js)?|Python)\s+v?\d+(?:\.\d+)*\b|\b[A-Za-z_$][\w$]*\d[\w$]*(?:\.[\w$]+)*\b", re.I)
+WORDS = re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|"
+                   r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|dozens?|hundreds?|thousands?|millions?|billions?|half|halved?|quarters?|"
+                   r"twice|doubled?|tripled?|tenfold)\b", re.I)
+_UNIT = r"times|fold|x|ms|milliseconds?|s|seconds?|minutes?|hours?|days?|percent|%|[KMGT]?B|bytes"
+_VERSION = r"\d{1,2}(?:\.\d{1,2}){1,2}(?![\d.]*\d|\s*(?:" + _UNIT + r")(?!\w))"
+# Digits that are names, not measurements: orders_v2, p95, email_1_date_-1, member-1, MongoDB 8.0, 2026-12-25 at 17:12 UTC.
+NAMES = re.compile(r"\b(?:MongoDB(?:\s+Server)?|version|series|FCV|Node(?:\.js)?|Python)\s+v?" + _VERSION + r"(?:\s+(?:to|and|or)\s+" + _VERSION + ")*"
+                   r"|\b\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?Z?)?(?!\w)|\b\d\d:\d\d(?::\d\d)?(?= UTC)"
+                   r"|\bmember-\w+|(?<![\w.])(?!x\d)[A-Za-z_$](?:[\w$]|[.](?=\w)|-(?=1(?:_|\b)))*", re.I)
 SLOT = re.compile(r"\{(F\d+)(?::(value|full))?\}")
 CODE = re.compile(r"`([^`]*)`")
-PATTERN = re.compile(r"\{\s*[\w.$\"']+\s*:\s*-?1(?:\s*,\s*[\w.$\"']+\s*:\s*-?1)*\s*\}")      # { email: 1, date: -1 }
+PATTERN = re.compile(r"""\{\s*[\w.$"']+\s*:\s*(?:-?1|"\w+")(?:\s*,\s*[\w.$"']+\s*:\s*(?:-?1|"\w+"))*\s*\}""")      # { email: 1, loc: "2dsphere" }
+SETTING = re.compile(r""":\s*(?:-?\d+(?:\.\d+)?|["']2d(?:sphere)?["'])(?=\s*[,}\]])""")         # { expireAfterSeconds: 3600 }
+LINK = re.compile(r"\w+://|\bwww\.|\S@\w|[<>]|\bdata:", re.I)
+SAME = {"milliseconds": "ms", "millisecond": "ms", "second": "s", "seconds": "s", "percent": "%", "x": "times", "fold": "times"}
 
 
 class Writer:
@@ -28,27 +37,31 @@ class Writer:
             return None
 
     def prose(self, value, name, limit=1200):
-        return self.each(self._prose, value, name, limit)
+        return self.each(self.fill, value, name, limit)
 
     def evidence(self, ids, name, least=1):
         return self.each(self._evidence, ids, name, least)
 
-    def _prose(self, value, name, limit):
+    def fill(self, value, name, limit):
         """Fill {F7} with the fact's number and unit. Refuse any other measurement, and say which."""
         check(isinstance(value, str) and value.strip() and len(value) <= limit, f"{name} needs 1 to {limit} characters.")
         check("\n" not in value and value.isprintable(), f"{name} must be one line of plain text.")
         for key, _ in SLOT.findall(value):
             check(key in self.case.facts, f"{name} uses {key}, which is not a fact in this case.")
+        for key, said in re.findall(r"\{(F\d+):value\}\s*-?(" + _UNIT + r")(?!\w)", value, re.I):
+            unit = self.case.facts[key]["unit"]
+            check(SAME.get(said.lower(), said.lower()) in unit.lower().split(), f"{name}: {key} is in {unit}, not {said}. Write {{{key}}} and the unit is filled in.")
         value = "".join(part if i % 2 else PATTERN.sub(lambda m: f"`{m.group(0)}`", part) for i, part in enumerate(re.split(r"(`[^`]*`)", value)))
         bare = SLOT.sub("", value)
         for span in CODE.findall(bare):
-            # Code may hold key directions and names, not measurements dressed up as code.
-            left = re.sub(r":\s*-?1\b", "", NAMES.sub("", span))
-            check(not re.search(r"\d", left), f"{name}: `{span}` holds a number that is not an index direction. Use a fact such as {{F1}}.")
-        plain = NAMES.sub("", CODE.sub("", bare))
-        found = re.search(r"\d[\d.,]*", plain) or WORDS.search(plain)
+            # Code may hold names, key directions and settings, not measurements dressed up as code.
+            left = NAMES.sub("", SETTING.sub("", span))
+            check(not re.search(r"\d", left) and not (" " in span and "{" not in span and WORDS.search(span)),
+                  f"{name}: `{span}` holds a number that is not part of an index or a setting. Use a fact such as {{F1}}.")
+        text = CODE.sub("", bare)
+        found = re.search(r"\d[\d.,]*", NAMES.sub("", text)) or WORDS.search(text)
         check(not found, f"{name}: write \"{found.group(0) if found else ''}\" as a fact, for example {{F1}}. Numbers in a report come only from facts.")
-        check(not re.search(r"\w+://|[<>]|\bdata:", CODE.sub("", bare)), f"{name} cannot hold links or markup. Use cite for sources.")
+        check(not LINK.search(text), f"{name} cannot hold links or markup. Use cite for sources.")
 
         def fill(match):
             row = self.case.facts[match.group(1)]
@@ -76,8 +89,9 @@ def _fields(row, name, required, optional=""):
 
 
 def _sources(case, ids):
-    """The separate reads behind evidence. Two facts from one read are one piece of evidence."""
-    return {case.facts[i]["source"] if i in case.facts else i for i in ids}
+    """The separate reads behind evidence. Facts from one read are one piece of evidence, a calculated fact
+    is no more than the facts it came from, and a page of the manual measured nothing here."""
+    return {s for i in ids for s in (case.facts[i]["source"].split(", ") if i in case.facts else [i] if i[0] == "K" else [])}
 
 
 def _claim(case, writer, i, row):
@@ -132,19 +146,24 @@ def build(case, answer, claims, meta):
     return data
 
 
-MEASURES = {"average read time": ("latency", "ops"), "collection scans per read": ("scans", "ops")}
+MEASURES = {"average time": ("millis", "ms"), "collection scans per run": ("scans", "per run")}      # what is counted, and its unit
 
 
 def _prediction(case, row, name, key):
-    _fields(row, f"{name} prediction", "measure on below")
+    _fields(row, f"{name} prediction", "measure on shape below")
     check(row["measure"] in MEASURES, f"{name}: a prediction measures one of: {', '.join(MEASURES)}.")
-    check(isinstance(row["on"], str) and re.fullmatch(r"[^.\s]+\.\S+", row["on"]), f"{name}: name the collection as database.collection.")
+    check(isinstance(row["on"], str) and "." in row["on"], f"{name}: name the collection as database.collection.")
+    database, collection = row["on"].split(".", 1)
+    database_name(database), collection_name(collection)
+    check(isinstance(row["shape"], str) and re.fullmatch(r"[0-9A-F]{8,64}", row["shape"]), f"{name}: shape is the hash that survey shows for the query.")
     check(type(row["below"]) in (int, float) and row["below"] > 0, f"{name}: 'below' is the number you expect to stay under.")
     return {"id": key, **row}
 
 
 def markdown(value):
-    return re.sub(r"([\\*_{}\[\]<>#|~])", r"\\\1", value)
+    """Escaped, and with nothing a viewer would turn into a link: names come from the database."""
+    value = re.sub(r"([\\*_{}\[\]<>#|~])", r"\\\1", value)
+    return re.sub(r"\b(www)\.", r"\1\\.", value.replace("://", ":\\//"), flags=re.I)
 
 
 def _text(value):
@@ -160,14 +179,13 @@ def files(data):
     brief = [f"# {_text(data['answer'])}", "", f"Asked: {_text(data['goal'])}", ""]
     plan = ["# Fix plan", "", "Proposals only. A person applies them. Diagnose changed nothing.", ""]
     report = ["# Diagnosis", "", _text(data["answer"]), ""]
-    units = {"average read time": "ms", "collection scans per read": "per read"}
     for c in claims:
         fix = c.get("fix")
         brief += [f"## {_text(c['title'])}", "", _text(c["statement"]), ""]
         if fix:
             brief += [f"**Do this:** {_text(fix['action'])}", "", f"**Risk:** {_text(fix['risk'])}", ""]
             if p := fix.get("predict"):
-                brief += [f"**We expect:** {p['measure']} on {_text(p['on'])} below {show(p['below'])} {units[p['measure']]}. Score it later as {p['id']}.", ""]
+                brief += [f"**We expect:** {p['measure']} on {_text(p['on'])} below {show(p['below'])} {MEASURES[p['measure']][1]}. Score it later as {p['id']}.", ""]
         if test := c.get("disproof"):
             brief += [f"**How sure:** {SURE[c['confidence']]}. We tried to prove it wrong: {_text(test['test'])} Result: {test['outcome']}.", ""]
         report += [f"## {c['id']}. {_text(c['title'])}", "", f"{c['kind']} · {c['severity']} · {c['confidence']} confidence", "", _text(c["statement"]), "",

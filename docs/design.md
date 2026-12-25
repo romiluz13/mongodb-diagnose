@@ -21,17 +21,21 @@ The assistant talks to one small server, the gateway. The gateway starts MongoDB
 
 **Every member is asked.** Counters belong to one member. An application that reads from secondaries leaves nothing on the primary, so `survey` connects to each member, checks that it belongs to the same replica set, and says which ones it could not reach.
 
-**Waiting is separate from working.** Query statistics hold the time a query took, the time it worked and the time it queued. A query that mostly waits is a victim, and an index cannot help it. The part that nothing explains is shown as unexplained.
+**Waiting is separate from working.** Query statistics hold the time a query took, the time it worked and the time it queued. A well-indexed query that mostly waits is a victim, and another index cannot help it. A query that waits and also scans is not cleared: many copies of it can fill the queue and then stand in it. The part that nothing explains is shown as unexplained.
 
 **The flight recorder is read directly.** `diagnostic.data` holds the server's own samples, one a second, from before anyone looked. MongoDB describes the format in its [source](https://github.com/mongodb/mongo/blob/master/src/mongo/db/ftdc/README.md) but promises nothing about it. The decoder is tested against the numbers the running server reports about itself. A file that does not fit is named, never guessed.
 
 **Referee never says "safe to drop".** Its best verdict is "looks safe to hide". A [hidden index](https://www.mongodb.com/docs/manual/core/index-hidden/) stays up to date and can come back at once. Index counters miss TTL deletes and start again when the member does, so referee asks how long the rarest job takes to come round.
 
-**Numbers in a report come from facts.** The assistant writes `{F7}` and the gateway fills it in. Any other measurement in the text is refused, with the exact words to change. High confidence needs a test that could have failed, with evidence from a different read.
+**Numbers in a report come from facts.** The assistant writes `{F7}` and the gateway fills it in. Any other measurement in the text is refused, with the exact words to change. The check knows digits, common number words, versions, dates and index definitions. It is a net with holes, not a proof. High confidence needs a test that could have failed, with evidence from a different read. A quote from the manual or a sum of the same facts does not count.
 
-**A fix predicts a number.** The report stores the counters. `score` stores them again when the fix is applied, and compares later. A restart, another member or too few reads gives "inconclusive". The result says that the number changed after the fix, not that the fix changed it.
+**A failed read stays in the case.** It is written down when it happens and printed in the brief, also when the conversation is lost in between.
 
-**Running a query asks a person, each time.** `explain` plans without running. With `run`, the gateway asks through the app's own question box. An app that cannot ask means no.
+**A case is signed.** Each line is chained to the one before with a key in the plugin's own data folder. A repository cannot ship a ready-made case with false facts. The other side of that: a case can be continued only on the computer that made it. A copied report can still be checked anywhere with `verify.py`.
+
+**A fix predicts a number for one query.** The report stores that query's own counters. `score` stores them again when the fix is applied, and compares later. Collection totals would not do: every statistics command counts as a read, Diagnose's own included, so an average improves when nobody fixes anything. A restart, dropped statistics or fewer than 30 runs gives "inconclusive". The result says that the number changed after the fix, not that the fix changed it.
+
+**Running a query asks a person, each time.** `explain` plans without running. With `run`, the gateway shows the query and asks through the app's own question box. An app that cannot ask means no. One read touches documents without asking: `read fields` samples 50 of them inside the gateway, and only names and types come out.
 
 ## What it cannot do
 
@@ -39,6 +43,8 @@ The assistant talks to one small server, the gateway. The gateway starts MongoDB
 - On Atlas, query statistics need an M10 cluster or larger.
 - On a sharded cluster, `survey` and `read` work through `mongos`. `referee` will not clear an index there, and `score` refuses. No test covers sharding.
 - The Atlas tools follow the output schemas shipped in MongoDB's MCP server 3.6.0. They have not been run against a real Atlas project.
+- `explain` cannot take a hint or a collation: MongoDB's MCP server does not pass them on. MongoDB does not plan the other side of a `$lookup` until the query runs, and `explain` then says so.
+- Client names are chosen by whoever connects, so only known tools and single plain words are shown.
 - The report check shows that the files agree with each other. It cannot show that the diagnosis is true.
 
 ## Files

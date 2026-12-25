@@ -1,7 +1,7 @@
 """Judge someone else's index advice against this deployment. The best verdict is never "do it"."""
 import json
 
-from basics import check, date, keys, label, number, show
+from basics import check, date, keys, label, number, show, stamp
 from deployment import since
 from shapes import describe, fields, serves
 
@@ -31,10 +31,25 @@ def covers(longer, shorter):
     a, b = list(longer.items()), list(shorter.items())
     if len(a) < len(b) or any(x[0] != y[0] for x, y in zip(a, b)):
         return False
-    try:
-        return len({x[1] * y[1] for x, y in zip(a, b)}) == 1
-    except TypeError:
-        return False
+    turns = set()
+    for (_, x), (_, y) in zip(a, b):
+        if number(x) and number(y):
+            turns.add(number(x) * number(y) > 0)
+        elif x != y:           # hashed, text and geo keys match only themselves
+            return False
+    return len(turns) <= 1
+
+
+def rules_of(row):
+    """Whether the index does more than speed up reads: it can then look unused while something depends on it."""
+    spec = row.get("spec") or {}
+    return bool(spec.get("unique") or spec.get("clustered") or spec.get("expireAfterSeconds") is not None)
+
+
+def doubles(row, others):
+    """The name of another plain index that starts with this one's keys, or None."""
+    mine = _options(row)
+    return next((o["name"] for o in map(_options, others) if _plain(o) and covers(o["key"], mine["key"])), None) if _plain(mine) else None
 
 
 class Referee:
@@ -68,9 +83,11 @@ class Referee:
         check(isinstance(name, str) and name, "Name the index to judge.")
         rows, attempt = self.d.indexes(self.database, self.collection)
         check(rows is not None, f"Could not read the indexes: {self.d.last_gap()}.")
-        options = {}
+        options, listed = {}, {}
         for row in rows:
             options.setdefault(row.get("name"), _options(row))
+            listed.setdefault(row.get("name"), row)
+        name = next((n for n in options if name in (n, label(n))), name)
         check(name in options, "No index with that name. It has: " + ", ".join(label(n) for n in options) + ".")
         mine = options.pop(name)
         spec = mine["spec"]
@@ -84,7 +101,7 @@ class Referee:
             return self.verdict("don't", "Keep it. If the rule itself is wrong, change that first.")
         self.size()
         sharded = any("shard" in r for r in rows)
-        twin = next((o for o in options.values() if _plain(o) and covers(o["key"], mine["key"])), None) if _plain(mine) else None
+        twin = options.get(doubles(listed.pop(name), listed.values()))
         usage, unseen = self.usage(name, sharded)
         used = [u for u in usage if u["ops"]]
         if sharded:
@@ -111,12 +128,11 @@ class Referee:
 
     def usage(self, name, sharded):
         connections, unseen = ({self.d.host: "preconfigured"}, []) if sharded else self.d.members()
-        if not connections:
-            connections, unseen = {self.d.host: "preconfigured"}, unseen or ["other members"]
-        usage = []
-        now = date(self.d.case_time())
+        usage, now = [], date(stamp())
         for host, connection in connections.items():
             rows, attempt = self.d.indexes(self.database, self.collection, connection)
+            if not any(r.get("name") == name for r in rows or []):
+                unseen = unseen + [self.d.alias(host)]
             for row in rows or []:
                 access = row.get("accesses") or {}
                 ops, start = number(access.get("ops")), date(access.get("since"))
@@ -170,21 +186,21 @@ class Referee:
                       self.d.alias(host), since(top.get("first")), f"{source} $queryStats")
             equal, sort, ranged = fields(top["shape"])
             order = [("equality", f) for f in equal] + [("sort", f) for f in sort] + [("range", f) for f in ranged if f not in equal]
-            rank = {f: i for i, (_, f) in reversed(list(enumerate(order)))}
-            known = [rank[f] for f in wanted if f in rank]
             group = {f: ("equality", "sort", "range").index(kind) for kind, f in reversed(order)}
-            if [group[f] for f in wanted if f in group] != sorted(group[f] for f in wanted if f in group):
+            known = [group[f] for f in wanted if f in group]
+            if absent := [f for f in equal if f not in wanted]:
+                self.missing.append(f"That query also tests {', '.join(absent)} for equality, and the index leaves it out. Put it first.")
+            if known != sorted(known):
                 self.missing.append("The key order puts a sort or range field before an equality field. Put equality first, then sort, then range.")
             if len(known) < len(wanted):
                 self.because.append("Some of its fields are not used by that query. Each extra field costs space and write time.")
-        extra = {}
         if writes is not None:
             self.because.append(f"The price: every write also updates this index. This member counted {show(writes)} writes since it started, across {len(options)} indexes.")
+        good = bool(helped) and not self.missing
         self.missing.append("Check free disk space and that no two of the fields hold arrays: MongoDB refuses such an index.")
-        good = bool(helped) and len(self.missing) == 1
         return self.verdict("worth testing" if good else "not proven",
                             "Build it on a copy or a quiet member first, then explain the same query and compare." if good else
-                            "Close the gaps listed under missing, then ask again.", **extra)
+                            "Close the gaps listed under missing, then ask again.")
 
 
 _HIDE = ("Hide it, do not drop it: db.collection.hideIndex(name). Hidden indexes stay up to date and come back at once with unhideIndex. "

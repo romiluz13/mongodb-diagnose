@@ -1,7 +1,7 @@
 """Reviewed reads only. The gateway writes every pipeline; the assistant supplies names, never commands."""
 import re
 
-from basics import Refused, Unavailable, check, date, digest, label, number, stamp
+from basics import Unavailable, check, date, digest, label, number, stamp
 from upstream import member_uri, seeds
 
 WRITERS = re.compile(r"write|dbAdmin|dbOwner|^root$|atlasAdmin|clusterAdmin|clusterManager|hostManager|restore|userAdmin|enableSharding", re.I)
@@ -30,15 +30,12 @@ STATISTICS = [
 class Deployment:
     def __init__(self, upstream, case):
         self.upstream, self.case = upstream, case
-        self.direct = None
-        self.gaps = []
+        self.direct, self.start = None, 0
 
-    def _call(self, tool, args, *, cost="read", seconds=30, connection="preconfigured"):
-        args = {**args, "connectionId": connection}
-        return self.case.attempts_for(cost, [[tool, args]], lambda: self.upstream.calls([(tool, args)], seconds))[0]
-
-    def _call_atlas(self, tool, args):
-        return self.case.attempts_for("read", [[tool, args]], lambda: self.upstream.calls([(tool, args)], 60))[0]
+    def call(self, tool, args, *, cost="read", seconds=30, connection="preconfigured"):
+        """One read: (result or None, reason or None, attempt). Atlas reads have no connection."""
+        args = {**args, "connectionId": connection} if connection else args
+        return self.case.send(cost, [[tool, args]], lambda: self.upstream.calls([(tool, args)], seconds))[0]
 
     def many(self, reads, what):
         """Several pipelines at once: [(connection, database, collection or None, pipeline)] to [(rows or None, attempt)]."""
@@ -47,7 +44,7 @@ class Deployment:
             args = {"connectionId": connection, "database": database, "pipeline": pipeline, "responseBytesLimit": 4_000_000}
             batch.append(["aggregate-db", args] if collection is None else ["aggregate", {**args, "collection": collection}])
         found = []
-        for data, why, attempt in self.case.attempts_for("read", batch, lambda: self.upstream.calls(batch)) if batch else []:
+        for data, why, attempt in self.case.send("read", batch, lambda: self.upstream.calls(batch)) if batch else []:
             rows = data.get("documents") if data else None
             if not isinstance(rows, list):
                 self.gap(what, why or "no rows returned")
@@ -63,12 +60,10 @@ class Deployment:
         return self.many([(connection, database, collection, pipeline)], what)[0]
 
     def gap(self, what, why):
-        line = f"{what}: {why}"
-        if line not in self.gaps:
-            self.gaps.append(line)
+        self.case.gap(f"{what}: {why}")
 
     def last_gap(self):
-        return self.gaps[-1].partition(": ")[2] if self.gaps else "no reason given"
+        return self.case.gaps[-1].partition(": ")[2] if self.case.gaps else "the server returned nothing, so check the name"
 
     # Identity
 
@@ -80,7 +75,7 @@ class Deployment:
         if not rows:
             raise Unavailable(f"Could not identify the deployment: {self.last_gap()}.")
         host = rows[0].get("host", "")
-        roles = sorted({str(r.get("role")) for r in rows[0].get("roles") or [] if isinstance(r, dict)})
+        roles = sorted({label(r.get("role")) for r in rows[0].get("roles") or [] if isinstance(r, dict)})
         config = self._find("local", "system.replset", {"members.host": 1, "members.arbiterOnly": 1, "members.hidden": 1, "settings.replicaSetId": 1})
         if config:
             stable, kind = config[0].get("settings", {}).get("replicaSetId"), "replica set ID"
@@ -104,7 +99,7 @@ class Deployment:
         return same[0] if len(same) == 1 else host
 
     def _find(self, database, collection, projection, filter=None):
-        data, why, _ = self._call("find", {"database": database, "collection": collection, "filter": filter or {},
+        data, why, _ = self.call("find", {"database": database, "collection": collection, "filter": filter or {},
                                            "projection": {"_id": 0, **projection}, "limit": 1})
         rows = data.get("documents") if data else None
         return rows if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
@@ -117,26 +112,26 @@ class Deployment:
         return "member-" + digest(str(host).lower())[:6] if host else "member not shown"
 
     def version(self):
-        data, _, _ = self._call("explain", {"database": "admin", "collection": "system.version",
+        data, _, _ = self.call("explain", {"database": "admin", "collection": "system.version",
                                             "method": [{"name": "find", "arguments": {"filter": {}, "limit": 1}}]})
         found = ((data or {}).get("explainResult", {}).get("serverInfo") or {}).get("version")
         return found if isinstance(found, str) and re.fullmatch(r"\d+\.\d+\.\d+[\w.-]*", found) else "not shown"
 
     def databases(self):
-        data, why, _ = self._call("list-databases", {})
+        data, why, _ = self.call("list-databases", {})
         rows = (data or {}).get("databases") or []
         return [{"name": label(d["name"]), "bytes": number(d.get("size")) or 0} for d in rows
                 if isinstance(d, dict) and isinstance(d.get("name"), str) and d["name"] not in INTERNAL and not d["name"].startswith("__mdb_internal")]
 
     def members(self):
         """{host: connection} for every data-bearing member that can be reached and proves it belongs to this replica set."""
-        if self.direct is None:
-            self.direct = {self.host: "preconfigured"}
+        if self.direct is None or self.start != self.upstream.starts:
+            self.direct, self.start = {self.host: "preconfigured"}, self.upstream.starts
             addresses = seeds(self.upstream.uri) if len(self.hosts) > 1 else []
             uris = [u for u in (member_uri(self.upstream.uri, a) for a in addresses[:9]) if u]
             calls = [("connect", {"connectionString": u}) for u in uris]
             # The case file records that members were contacted, never the strings used to do it.
-            opened = self.case.attempts_for("read", [["connect", {"member": i}] for i in range(len(uris))],
+            opened = self.case.send("read", [["connect", {"member": i}] for i in range(len(uris))],
                                             lambda: self.upstream.calls(calls, 25)) if uris else []
             ids = [d["connectionId"] for d, _, _ in opened if d and isinstance(d.get("connectionId"), str)]
             who = self.many([(c, "admin", None, [{"$currentOp": {"allUsers": False, "idleConnections": False}}, {"$limit": 1},
@@ -148,23 +143,25 @@ class Deployment:
         return self.direct, [self.alias(h) for h in self.hosts if h not in self.direct]
 
     def _same(self, connection):
-        data, _, _ = self._call("find", {"database": "local", "collection": "system.replset", "filter": {}, "limit": 1,
+        data, _, _ = self.call("find", {"database": "local", "collection": "system.replset", "filter": {}, "limit": 1,
                                          "projection": {"_id": 0, "settings.replicaSetId": 1}}, connection=connection)
         rows = (data or {}).get("documents") or [{}]
         return digest(rows[0].get("settings", {}).get("replicaSetId"))[:16] == self.case.identity["deployment"]
 
-    @staticmethod
-    def case_time():
-        return stamp()
-
     # Reads the analyses are built on
 
     def collections(self, database):
-        data, why, _ = self._call("list-collections", {"database": database})
+        data, why, _ = self.call("list-collections", {"database": database})
         if data is None:
             raise Unavailable(f"Could not list collections: {why}.")
         rows = [c.get("name") if isinstance(c, dict) else c for c in data.get("collections", [])]
         return sorted(n for n in rows if isinstance(n, str) and not n.startswith("system."))
+
+    def real_name(self, database, collection):
+        """A name that was shown as unusual-name-1a2b3c4d can be used like any other."""
+        if not collection.startswith("unusual-name-"):
+            return collection
+        return next((n for n in self.collections(database) if label(n) == collection), collection)
 
     def statistics(self, database, collection, connection="preconfigured"):
         return self.documents(database, STATISTICS, collection, what=f"Statistics for {label(collection)}", connection=connection)
@@ -206,7 +203,4 @@ def since(moment):
 
 def server_only(names):
     """Atlas Search and the monitoring agents query too. Their work is real but it is not the application's."""
-    return bool(names) and all(re.match(r"mongot|MongoDB (?:Automation|Monitoring|CPS|MCP Server)|mms|atlas", str(n) if n else "", re.I) for n in names)
-
-
-__all__ = ["Deployment", "Refused", "WRITERS", "collection_name", "database_name", "server_only", "since"]
+    return bool(names) and all(re.match(r"mongot\b|MongoDB (?:Automation|Monitoring|CPS|MCP Server)\b", str(n) if n else "", re.I) for n in names)

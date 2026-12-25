@@ -1,6 +1,7 @@
 """One sweep of a database: what costs time, what only waits, and what looks alarming but is fine."""
-from basics import date, label, number, show, stamp
+from basics import check, date, label, number, show, stamp
 from deployment import STATISTICS, server_only, since
+from referee import doubles, rules_of
 from shapes import candidate, describe
 
 SMALL = 1000            # documents: reading all of them costs less than most index lookups are worth
@@ -15,7 +16,8 @@ def percentile(histogram, share):
     for i, (low, count) in enumerate(rows):
         seen += count
         if seen >= share * total:
-            return (rows[i + 1][0] if i + 1 < len(rows) else low * 2) / 1000
+            bound = max(2, low * 2)      # empty buckets are left out, so the next one listed can be far away
+            return min(bound, rows[i + 1][0] if i + 1 < len(rows) else bound) / 1000
     return None
 
 
@@ -48,6 +50,7 @@ class Survey:
     def run(self):
         """Every reachable member, because an application that reads from secondaries leaves no trace on the primary."""
         d, names = self.deployment, self.deployment.collections(self.database)
+        check(names, f"No collections in {self.database}. Databases here: {', '.join(b['name'] for b in d.databases()) or 'none shown'}.")
         if len(names) > MANY_COLLECTIONS:
             d.gap("Collections", f"looked at the first {MANY_COLLECTIONS} of {len(names)}")
         connections, unseen = d.members()
@@ -60,6 +63,7 @@ class Survey:
             sizes[name] = max(sizes.get(name, 0), sum(number(r.get("count")) or 0 for r in rows or []))
             for row in rows or []:
                 self.collection(name, row, attempt)
+        self.judge = self.indexes([(host, name, connections[host]) for host, name in reads], bool(unseen))
         covered = []
         for host, (rows, whole, attempt) in zip(connections, d.shapes(self.database, connections=tuple(connections.values()))):
             for row in rows or [] if whole else []:
@@ -80,7 +84,6 @@ class Survey:
         reads = (row.get("latencyStats") or {}).get("reads") or {}
         ops, latency = number(reads.get("ops")) or 0, (number(reads.get("latency")) or 0) / 1000
         average, tail = latency / ops if ops else 0, percentile(reads.get("histogram"), 0.95)
-        big = count is not None and count >= SMALL
         if scans >= 20 and count is not None:
             self.scans.setdefault(on, []).append({"member": member, "scans": scans, "count": count, "evidence": [
                 self.fact("documents in the collection", count, "documents", on, member, "now", source),
@@ -92,6 +95,30 @@ class Survey:
                 evidence.append(self.fact("95% of reads finish within", tail, "ms", on, member, window, source))
             self.slow.setdefault(on, []).append({"member": member, "average": average, "ops": ops, "total": latency, "evidence": evidence})
 
+    def indexes(self, reads, partial):
+        """Indexes that cost every write and may earn nothing. Referee decides; this only says which to ask about."""
+        found = self.deployment.many([(connection, self.database, name, [{"$indexStats": {}}]) for _, name, connection in reads], "Index use")
+        seen, silent = {}, set()
+        for (host, name, _), (rows, _) in zip(reads, found):
+            if not rows:
+                silent.add(name)
+            for row in rows or []:
+                entry = seen.setdefault(name, {}).setdefault(row.get("name"), {"row": row, "ops": 0, "since": None})
+                uses = row.get("accesses") or {}
+                entry["ops"] += number(uses.get("ops")) or 0
+                entry["since"] = max(filter(None, (entry["since"], date(uses.get("since")))), default=None)
+        judge = []
+        for name, listed in seen.items():
+            for index, entry in listed.items():
+                if index == "_id_" or rules_of(entry["row"]):
+                    continue
+                on = {"on": f"{self.database}.{label(name)}", "index": label(index)}
+                if twin := doubles(entry["row"], [other["row"] for key, other in listed.items() if key != index]):
+                    judge.append({**on, "why": f"{label(twin)} starts with the same fields"})
+                elif not entry["ops"] and entry["since"] and not partial and name not in silent:
+                    judge.append({**on, "why": f"no use counted on any member since {stamp(entry['since'])}"})
+        return judge[:12]
+
     def elsewhere(self, connections):
         """Tickets, cache and disk are shared by the whole server, so what a query waits behind can live in another database."""
         d, found = self.deployment, []
@@ -100,13 +127,17 @@ class Survey:
                 key, t = row["_id"], timing(row)
                 if not server_only(row.get("apps")) and t["working"] >= 1000:
                     on, first, last = f"{label(key.get('db'))}.{label(key.get('coll'))}", date(row.get("first")), date(row.get("last"))
-                    found.append((t["working"], {"on": on, "shape": describe(row.get("shape")), "evidence": [self.fact(
+                    found.append((t["working"], first, last, {"on": on, "shape": describe(row.get("shape")), "evidence": [self.fact(
                         f"time working ({describe(row.get('shape'))})", t["working"], "ms", on, d.alias(host),
                         f"{stamp(first)} to {stamp(last)}" if first and last else "since collected", f"{attempt} $queryStats")]}))
-        found = [row for _, row in sorted(found, key=lambda f: -f[0])[:3]]
+        found.sort(key=lambda f: -f[0])
         for suspect in self.suspects:
-            if suspect["kind"] == "waiting" and found:
-                suspect["busiest_elsewhere"] = found
+            if suspect["kind"] != "waiting":
+                continue
+            begin, end = suspect["span"]
+            together = [row for _, first, last, row in found if not (first and last and begin and end) or first <= end and last >= begin][:3]
+            if together:
+                suspect["busiest_elsewhere"] = together
                 suspect["next"] = "The server's busiest work in other databases is listed. Survey that database, or read the flight recorder."
 
     def merge(self):
@@ -123,7 +154,8 @@ class Survey:
         for on, seen in self.slow.items():
             seen.sort(key=lambda r: -r["total"])
             each = ", ".join(f"{show(r['average'])} ms over {show(r['ops'])} reads on {r['member']}" for r in seen)
-            self.suspect("slow reads", on, sum(r["total"] for r in seen) / 1000, f"Reads average {each}. This includes waiting.",
+            self.suspect("slow reads", on, sum(r["total"] for r in seen) / 1000,
+                         f"Reads average {each}. This includes waiting, and quick reads by monitoring and by Diagnose itself, which pull the average down.",
                          [e for r in seen for e in r["evidence"]],
                          next="See whether a query shape explains it. If none does, background readers or old activity may.")
 
@@ -148,7 +180,11 @@ class Survey:
 
         hashed = str(key.get("hash") or "")[:12]
         waiting = t["queued"] + t["unexplained"]
-        if t["average"] >= 5 and t["total"] and waiting >= t["total"] / 2 and not background:
+        waits = t["average"] >= 5 and waiting >= t["total"] / 2
+        scans, docs, returned = number(row.get("scans")) or 0, number(row.get("docs")) or 0, number(row.get("returned")) or 0
+        wasteful = docs >= 1000 * t["count"] and docs >= 100 * max(returned, 1)
+        costly = (scans or wasteful) and (size >= SMALL or docs >= 1000 * t["count"])
+        if waits and not costly and not background:
             evidence = base() + [fact("time working", t["working"], "ms"), fact("time queued for a ticket", t["queued"], "ms")]
             if t["unexplained"] > t["queued"]:
                 evidence.append(fact("time waiting, cause not shown", t["unexplained"], "ms"))
@@ -158,22 +194,25 @@ class Survey:
             self.suspect("waiting", on, t["total"] / 1000,
                          f"This query averages {show(t['average'])} ms but spends {show(100 * waiting / t['total'])}% of it {cause}. "
                          "An index will not help it: find the work it waits behind.",
-                         evidence, shape=text, hash=hashed, next="Look at the costliest working shape in the same window, or read the flight recorder.")
+                         evidence, shape=text, hash=hashed, span=(first, last), next="Look at the costliest working shape in the same window, or read the flight recorder.")
             return
-        scans, docs, returned = number(row.get("scans")) or 0, number(row.get("docs")) or 0, number(row.get("returned")) or 0
-        wasteful = docs >= 1000 * t["count"] and docs >= 100 * max(returned, 1)
-        if background or not (scans or wasteful) or size < SMALL and docs < 1000 * t["count"]:
+        if background or not costly:
             return
         evidence = base() + [fact("documents examined", docs, "documents"), fact("documents returned", returned, "documents")]
         if scans:
             evidence.append(fact("runs that read the whole collection", scans, "queries"))
         how = "reads the whole collection" if scans else "examines far more than it returns"
         extra = {"shape": text, "hash": hashed}
+        queue = ""
+        if waits:       # many copies of one heavy query fill the queue and then stand in it themselves
+            evidence.append(fact("time working", t["working"], "ms"))
+            queue = (f" It also spends {show(100 * waiting / t['total'])}% of its time waiting. A query this heavy can wait behind other copies of itself, "
+                     "so waiting does not clear it.")
         if spec := candidate(row.get("shape")):
             extra["index_to_test"] = spec
         self.suspect("costly shape", on, t["total"] / 1000,
                      f"This query {how}: {show(docs / t['count'])} documents examined per run, {show(returned / t['count'])} returned. "
-                     f"Collected runs: {show(t['count'])}, {show(100 * share)}% of the collected query time in this database.",
+                     f"Collected runs: {show(t['count'])}, {show(100 * share)}% of the collected query time in this database.{queue}",
                      evidence, next="Confirm with explain, then ask referee about the index.", **extra)
 
     def result(self, total):
@@ -190,12 +229,12 @@ class Survey:
             return [-c for c in cost[row["on"]]], row["on"], not explains, -row["weight"]
 
         ranked = sorted(self.suspects, key=order)
-        shared = next((s["busiest_elsewhere"] for s in ranked if "busiest_elsewhere" in s), [])
+        shared = list({id(e): e for s in ranked for e in s.get("busiest_elsewhere", [])}.values())
         for row in ranked + self.cleared + shared:
             row["evidence"] = [ids[i] for i in row["evidence"]]
-            row.pop("weight", None)
-            row.pop("work", None)
+            for inner in ("weight", "work", "span"):
+                row.pop(inner, None)
         return {"database": self.database, "collections": total, "suspects": ranked[:8], "cleared": self.cleared[:8],
-                "seen_from": sorted(self.members), "coverage": self.coverage,
-                "not_assessed": self.deployment.gaps[-8:],
+                "indexes_to_judge": self.judge, "seen_from": sorted(self.members), "coverage": self.coverage,
+                "not_assessed": self.deployment.case.gaps[-8:],
                 "read_this": "Each counter belongs to one member and runs since it started. A suspect is a lead, not a finding, until explain or a second source agrees."}

@@ -6,6 +6,7 @@ from pathlib import Path
 from basics import Unavailable, check, date, label, number, path, stamp
 
 MAX_BYTES = 256 << 20
+MAX_LINE = 1 << 20      # mongod shortens its own lines long before this
 
 
 def plan(text):
@@ -13,7 +14,7 @@ def plan(text):
     if not isinstance(text, str):
         return "not shown"
     parts = []
-    for stage, body in re.findall(r"\b([A-Z_]{4,40})\b(?:\s*\{([^{}]*)\})?", text)[:4]:
+    for stage, body in re.findall(r"\b([A-Z_]{4,40})\b(?:\s*\{([^{}]*)\})?", text[:4096])[:4]:
         names = [path(k.strip().strip('"')) for k in re.findall(r"([^,:]+):", body)]
         parts.append(stage + (" on " + ", ".join(names) if names else ""))
     return "; ".join(parts) or "not shown"
@@ -44,17 +45,19 @@ def analyse(lines):
     groups, first, last, count, other, own = {}, None, None, 0, 0, 0
     for line in lines:
         try:
-            row = json.loads(line)
+            row = json.loads(line) if len(line) <= MAX_LINE else {}
             moment, attr = date(row.get("t")), row.get("attr")
-        except (ValueError, AttributeError):
-            other += 1
-            continue
+        except (ValueError, AttributeError, RecursionError):
+            moment = None
         if moment is None:
+            other += 1
             continue
         first, last = min(first or moment, moment), max(last or moment, moment)
         if row.get("msg") != "Slow query" or not isinstance(attr, dict) or (duration := number(attr.get("durationMillis"))) is None:
             continue
-        if str(attr.get("appName", "")).startswith("MongoDB MCP Server"):
+        command = attr.get("command") if isinstance(attr.get("command"), dict) else {}
+        internal = attr.get("isFromUserConnection") is False and next(iter(command), "").startswith("_")
+        if internal or str(attr.get("appName", "")).startswith("MongoDB MCP Server"):
             own += 1
             continue
         count += 1
@@ -114,6 +117,6 @@ def summary(groups, seen, record, source, member="log file"):
     for entry in result:
         a, b = entry.pop("_span")
         entry["evidence"] = [f["id"] for f in facts[a:b]]
-    return {"window": f"{stamp(seen['first'])} to {stamp(seen['last'])}", "slow_queries": seen["slow"], "left_out": seen["own"], "groups": result,
-            "read_this": "left_out counts queries sent by MongoDB's MCP server, which Diagnose uses. Only queries over the slow threshold are logged. Newer servers compare the threshold with working time, so a query that "
+    return {"window": f"{stamp(seen['first'])} to {stamp(seen['last'])}", "slow_queries": seen["slow"], "left_out": seen["own"], "unreadable_lines": seen["unreadable"], "groups": result,
+            "read_this": "left_out counts MongoDB's own housekeeping and the queries of its MCP server, which Diagnose uses. Only queries over the slow threshold are logged. Newer servers compare the threshold with working time, so a query that "
                          "mostly waits can be slow for users and still be missing here. survey and flight_recorder can see it."}

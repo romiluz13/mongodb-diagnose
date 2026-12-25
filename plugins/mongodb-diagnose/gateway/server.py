@@ -4,11 +4,12 @@ import queue
 import re
 import sys
 import threading
+from pathlib import Path
 
 import tools
 from basics import Refused, Unavailable
 
-VERSION = "2.0.0-beta.1"
+VERSION = json.loads((Path(__file__).resolve().parent.parent / ".claude-plugin/plugin.json").read_text("utf-8"))["version"]
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -74,9 +75,9 @@ class Server:
         return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "structuredContent": result}
 
     def ask(self, message, title):
-        """Put one yes-or-no question to the person at the keyboard. No support for that means no."""
+        """Put one yes-or-no question to the person at the keyboard: "yes", "no", "no answer" or "cannot ask"."""
         if not self.elicits:
-            return None
+            return "cannot ask"
         self.asked += 1
         wanted = f"ask-{self.asked}"
         self.send({"id": wanted, "method": "elicitation/create", "params": {
@@ -87,10 +88,12 @@ class Server:
             while (reply := self.inbox.get()) is not None:
                 if reply.get("id") == wanted and "method" not in reply:
                     answer = reply.get("result") or {}
-                    return answer.get("action") == "accept" and (answer.get("content") or {}).get("run") is True
+                    if answer.get("action") not in ("accept", "decline"):     # closed, or nobody was there
+                        return "no answer"
+                    return "yes" if answer["action"] == "accept" and (answer.get("content") or {}).get("run") is True else "no"
                 held.append(reply)
             held.append(None)
-            return False
+            return "no answer"
         finally:
             for item in held:
                 self.inbox.put(item)
