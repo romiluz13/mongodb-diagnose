@@ -1,7 +1,7 @@
 """Explain ordinary queries. Refuse anything that writes, runs code or leaves the database."""
 import json
 
-from basics import check, keys, label, number
+from basics import Unavailable, check, keys, label, number
 
 # Every read-only stage a normal application uses. Not listed means refused, with this list in the message.
 STAGES = {"$addFields", "$bucket", "$bucketAuto", "$count", "$densify", "$documents", "$facet", "$fill", "$geoNear", "$graphLookup",
@@ -97,6 +97,8 @@ class Plan:
             return
         if isinstance(node.get("stage"), str):
             self.stages.append(node)
+            if node["stage"].startswith("EQ_LOOKUP") and node.get("strategy") in ("NestedLoopJoin", "HashJoin"):
+                self.scans += 1      # MongoDB before 9 leaves the scan of the other collection out of the plan
         self.count(node.get("executionStats"))
         if isinstance(node.get("stages"), list):
             self.pipeline(node["stages"])
@@ -147,7 +149,8 @@ def run(deployment, database, collection, arguments, execute):
         "explain", {"database": database, "collection": collection, "method": [form],
                     "verbosity": "executionStats" if execute else "queryPlanner"},
         cost="run" if execute else "explain", seconds=20)
-    check(data is not None, f"MongoDB did not {'finish' if execute else 'explain'} the query: {why}.")
+    if data is None:
+        raise Unavailable(f"MongoDB did not {'finish' if execute else 'explain'} the query: {why}.")
     tree = data.get("explainResult") or {}
     plan = Plan(tree)
     names = plan.names

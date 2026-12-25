@@ -15,7 +15,7 @@ def plan(text):
         return "not shown"
     parts = []
     for stage, body in re.findall(r"\b([A-Z_]{4,40})\b(?:\s*\{([^{}]*)\})?", text[:4096])[:4]:
-        names = [path(k.strip().strip('"')) for k in re.findall(r"([^,:]+):", body)]
+        names = [path(part.partition(":")[0].strip().strip('"')) for part in body.split(",") if ":" in part]
         parts.append(stage + (" on " + ", ".join(names) if names else ""))
     return "; ".join(parts) or "not shown"
 

@@ -8,6 +8,7 @@ import re
 import struct
 import zlib
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 
 from basics import Unavailable, check
@@ -16,6 +17,7 @@ MAX_FILE = 64 << 20
 MAX_CHUNK = 64 << 20
 MAX_FILES = 200
 MAX_SAMPLES = 10_000      # in one chunk; the server writes 300
+MAX_METRICS = 100_000     # in one chunk; a real server has a few thousand
 MAX_SERIES = 400          # wanted series in one chunk; a real server has about 40
 MAX_POINTS = 2_000_000    # kept in memory. Past this, every second sample is dropped
 
@@ -93,9 +95,9 @@ def chunk(data, wanted):
     if unpacker.unconsumed_tail:
         raise Damaged
     size = struct.unpack_from("<i", raw)[0]
-    first = list(numbers(raw))
+    first = list(islice(numbers(raw), MAX_METRICS + 1))
     metrics, samples = struct.unpack_from("<II", raw, size)
-    if metrics != len(first) or samples > MAX_SAMPLES:
+    if metrics != len(first) or metrics > MAX_METRICS or samples > MAX_SAMPLES:
         raise Damaged
     at, zeros, series, end = size + 8, 0, {}, len(raw)
     for name, value in first:
@@ -225,6 +227,8 @@ def read(folder, start=None, end=None):
             check(path.stat().st_size <= MAX_FILE, "A metrics file is larger than 64 MB.")
             data = path.read_bytes()
             for kind, first, body in documents(data):
+                if kind == 1 and first is None:
+                    raise Damaged
                 if kind != 1 or body is None or end and first / 1000 > end:
                     continue
                 values = chunk(body, _wanted)

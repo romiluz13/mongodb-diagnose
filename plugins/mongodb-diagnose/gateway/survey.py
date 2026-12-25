@@ -122,7 +122,7 @@ class Survey:
     def elsewhere(self, connections):
         """Tickets, cache and disk are shared by the whole server, so what a query waits behind can live in another database."""
         d, found = self.deployment, []
-        for host, (rows, _, attempt) in zip(connections, d.shapes({"$nin": [self.database, "admin", "local", "config"]}, limit=3, connections=tuple(connections.values()))):
+        for host, (rows, _, attempt) in zip(connections, d.shapes({"$nin": [self.database, "admin", "local", "config"]}, limit=30, connections=tuple(connections.values()))):
             for row in rows or []:
                 key, t = row["_id"], timing(row)
                 if not server_only(row.get("apps")) and t["working"] >= 1000:
@@ -183,6 +183,7 @@ class Survey:
         waits = t["average"] >= 5 and waiting >= t["total"] / 2
         scans, docs, returned = number(row.get("scans")) or 0, number(row.get("docs")) or 0, number(row.get("returned")) or 0
         wasteful = docs >= 1000 * t["count"] and docs >= 100 * max(returned, 1)
+        scans = scans if scans >= t["count"] / 10 else 0      # one stray scan in thousands of runs explains nothing
         costly = (scans or wasteful) and (size >= SMALL or docs >= 1000 * t["count"])
         if waits and not costly and not background:
             evidence = base() + [fact("time working", t["working"], "ms"), fact("time queued for a ticket", t["queued"], "ms")]

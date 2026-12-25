@@ -14,7 +14,7 @@ import score
 import slowlog
 from basics import Unavailable, check, date, label, show, stamp
 from casefile import STATUSES, Case, signing_key
-from deployment import WRITERS, Deployment, collection_name, database_name
+from deployment import SHARDED, WRITERS, Deployment, collection_name, database_name
 from referee import Referee
 from survey import Survey
 from upstream import Upstream
@@ -326,7 +326,9 @@ class Desk:
         data = report.build(case, answer, claims, meta)
         predictions = [c["fix"]["predict"] for c in data["claims"] if "predict" in c.get("fix", {})]
         # The starting counters are stored with the case, not in the report people share.
-        stored = [{**p, "report": score.ready(score.snapshot(self._connected(), p["on"], p["shape"]))} for p in predictions]
+        check(not predictions or identity.get("kind") != SHARDED, "Predictions are not supported on sharded clusters yet. Leave out predict.")
+        stored = [{**p, "report": score.ready(p, score.snapshot(self._connected(), p["on"], p["shape"]))} for p in predictions]
+        meta["not_assessed"] = list(case.gaps)       # taking the starting counters can fail in part as well
         files = report.files(data)
         case.add("report", {"predictions": stored, "files": sorted(files)}, files)
         report.verify(case.folder)

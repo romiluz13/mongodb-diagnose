@@ -6,6 +6,7 @@ from upstream import member_uri, seeds
 
 WRITERS = re.compile(r"write|dbAdmin|dbOwner|^root$|atlasAdmin|clusterAdmin|clusterManager|hostManager|restore|userAdmin|enableSharding", re.I)
 INTERNAL = {"admin", "config", "local"}
+SHARDED = "sharded cluster ID"
 
 
 def database_name(value):
@@ -82,7 +83,7 @@ class Deployment:
             self.hosts = sorted(m["host"] for m in config[0].get("members", []) if not m.get("arbiterOnly") and isinstance(m.get("host"), str))
         else:
             cluster = self._find("config", "version", {"clusterId": 1})
-            stable, kind = cluster[0].get("clusterId") if cluster else None, "sharded cluster ID"
+            stable, kind = cluster[0].get("clusterId") if cluster else None, SHARDED
             self.hosts = []
         if not stable:
             stable, kind = host.lower(), "host name only (weaker)"
@@ -96,6 +97,8 @@ class Deployment:
         if len(self.hosts) == 1:        # a container or a proxy can report a name that is not in the list
             return self.hosts[0]
         same = [h for h in self.hosts if h.rpartition(":")[0].lower() == host.rpartition(":")[0].lower()]
+        if not same:                    # on Kubernetes a member calls itself mongo-0, without its domain
+            same = [h for h in self.hosts if h.partition(".")[0].lower() == host.partition(":")[0].lower() and h.rpartition(":")[2] == host.rpartition(":")[2]]
         return same[0] if len(same) == 1 else host
 
     def _find(self, database, collection, projection, filter=None):
@@ -128,6 +131,9 @@ class Deployment:
         if self.direct is None or self.start != self.upstream.starts:
             self.direct, self.start = {self.host: "preconfigured"}, self.upstream.starts
             addresses = seeds(self.upstream.uri) if len(self.hosts) > 1 else []
+            if len(addresses) < len(self.hosts) > 1:      # the string names only some members; the set itself knows the rest
+                known = {self._listed(a) for a in addresses} | {self.host}
+                addresses = addresses + [h for h in self.hosts if h not in known]
             uris = [u for u in (member_uri(self.upstream.uri, a) for a in addresses[:9]) if u]
             calls = [("connect", {"connectionString": u}) for u in uris]
             # The case file records that members were contacted, never the strings used to do it.

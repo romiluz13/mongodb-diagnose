@@ -12,9 +12,10 @@ ENOUGH = 30
 def snapshot(deployment, on, shape):
     """The shape's counters on every member that can be reached."""
     database, collection = on.split(".", 1)
+    collection = deployment.real_name(database_name(database), collection_name(collection))
     connections, _ = deployment.members()
     members = {}
-    found = deployment.shapes(database_name(database), collection_name(collection), limit=1000, connections=tuple(connections.values()))
+    found = deployment.shapes(database, collection, limit=1000, connections=tuple(connections.values()))
     for host, (rows, _, _) in zip(connections, found):
         same = [r for r in rows or [] if str((r.get("_id") or {}).get("hash")).startswith(shape)]
         if same:
@@ -34,6 +35,8 @@ def between(before, after, counted):
             return None, f"{member} dropped or restarted its statistics for this query"
     for member, end in after["members"].items():
         start = before["members"].get(member, {"runs": 0, counted: 0})
+        if member not in before["members"] and end["since"] < before["taken"]:
+            return None, f"{member} was not read at the start, so its older runs cannot be told from new ones"
         runs += end["runs"] - start["runs"]
         total += end[counted] - start[counted]
     if runs < ENOUGH:
@@ -58,6 +61,10 @@ def judge(prediction, report, applied, now):
             "read_this": "This shows the number changed after the fix. Other changes in the same window could have helped or hidden it."}
 
 
-def ready(taken):
-    check(taken["members"], "The statistics hold no runs of that query shape now, so a prediction about it could never be scored. Leave out predict.")
+def ready(prediction, taken):
+    """Refuse a prediction that could not fail, or could not be scored."""
+    runs = sum(m["runs"] for m in taken["members"].values())
+    check(runs, "The statistics hold no runs of that query shape now, so a prediction about it could never be scored. Leave out predict.")
+    now = sum(m[MEASURES[prediction["measure"]][0]] for m in taken["members"].values()) / runs
+    check(now >= prediction["below"], f"{prediction['id']} is already true: {prediction['measure']} is {show(now)} now. Predict a number the fix has to earn, or leave out predict.")
     return taken

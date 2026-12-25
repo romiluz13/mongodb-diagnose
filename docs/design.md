@@ -19,7 +19,7 @@ The assistant talks to one small server, the gateway. The gateway starts MongoDB
 
 **The gateway is a guardrail. The database user is the boundary.** The gateway has no tool that writes, and the child runs read-only. Neither helps if somebody uses the same password elsewhere. `open` warns when the user can change data. Use a user with [`clusterMonitor`](https://www.mongodb.com/docs/manual/reference/built-in-roles/#mongodb-authrole-clusterMonitor) and `read`.
 
-**Every member is asked.** Counters belong to one member. An application that reads from secondaries leaves nothing on the primary, so `survey` connects to each member, checks that it belongs to the same replica set, and says which ones it could not reach.
+**Every member is asked.** Counters belong to one member. An application that reads from secondaries leaves nothing on the primary, so `survey` connects to each member, including the ones your connection string leaves out, checks that it belongs to the same replica set, and says which ones it could not reach.
 
 **Waiting is separate from working.** Query statistics hold the time a query took, the time it worked and the time it queued. A well-indexed query that mostly waits is a victim, and another index cannot help it. A query that waits and also scans is not cleared: many copies of it can fill the queue and then stand in it. The part that nothing explains is shown as unexplained.
 

@@ -46,6 +46,7 @@ class Writer:
         """Fill {F7} with the fact's number and unit. Refuse any other measurement, and say which."""
         check(isinstance(value, str) and value.strip() and len(value) <= limit, f"{name} needs 1 to {limit} characters.")
         check("\n" not in value and value.isprintable(), f"{name} must be one line of plain text.")
+        check("``" not in value and value.count("`") % 2 == 0, f"{name}: put code between single ` marks, in pairs.")
         for key, _ in SLOT.findall(value):
             check(key in self.case.facts, f"{name} uses {key}, which is not a fact in this case.")
         for key, said in re.findall(r"\{(F\d+):value\}\s*-?(" + _UNIT + r")(?!\w)", value, re.I):
@@ -162,12 +163,14 @@ def _prediction(case, row, name, key):
 
 def markdown(value):
     """Escaped, and with nothing a viewer would turn into a link: names come from the database."""
-    value = re.sub(r"([\\*_{}\[\]<>#|~])", r"\\\1", value)
+    value = re.sub(r"([\\`*_{}\[\]<>#|~])", r"\\\1", value)
     return re.sub(r"\b(www)\.", r"\1\\.", value.replace("://", ":\\//"), flags=re.I)
 
 
 def _text(value):
-    """Escape prose, leave `code` readable."""
+    """Escape prose, leave `code` readable. Marks that do not pair up plainly are not code."""
+    if "``" in value or value.count("`") % 2:
+        return markdown(value)
     return "".join(part if i % 2 else markdown(part) for i, part in enumerate(re.split(r"(`[^`]*`)", value)))
 
 

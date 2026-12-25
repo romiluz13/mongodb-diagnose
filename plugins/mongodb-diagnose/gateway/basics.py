@@ -42,9 +42,10 @@ def number(value):
             return None
         if math.isfinite(value) and value == int(value) and tag in ("$numberLong", "$numberInt"):
             value = int(raw)
-    if type(value) in (int, float) and math.isfinite(value):
-        return value
-    return None
+    try:
+        return value if type(value) in (int, float) and math.isfinite(value) else None
+    except OverflowError:       # a whole number too long to be a measurement
+        return None
 
 
 def date(value):

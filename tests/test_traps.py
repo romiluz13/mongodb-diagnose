@@ -16,7 +16,12 @@ import basics  # noqa: E402
 import cite  # noqa: E402
 import ftdc  # noqa: E402
 import reads  # noqa: E402
+import report  # noqa: E402
+import score  # noqa: E402
+import slowlog  # noqa: E402
 import upstream  # noqa: E402
+from deployment import Deployment  # noqa: E402
+from explain import Plan  # noqa: E402
 
 URI = os.environ.get("DIAGNOSE_LAB_URI")
 DATA = os.environ.get("DIAGNOSE_LAB_DATA")
@@ -54,6 +59,15 @@ class Plans(Lab):
         planned = self.client.ok("explain", **COMMENTS, pipeline=[one, JOIN])
         self.assertIsNone(planned["reads_whole_collection"])
         self.assertIn("$lookup", planned["not_shown"])
+
+    def test_a_plain_join_without_an_index_is_seen(self):
+        join = {"$lookup": {"from": "movies", "localField": "name", "foreignField": "plot", "as": "m"}}
+        found = self.client.ok("explain", **COMMENTS, pipeline=[{"$match": {"_id": {"$oid": "5a9427648b0beebeb69579e7"}}}, join])
+        self.assertIsNot(found["reads_whole_collection"], False)      # seen, or admitted as not shown
+
+    def test_a_plan_that_failed_is_admitted_in_the_case(self):
+        self.client.error("explain", **COMMENTS, filter={"$nosuch": 1})
+        self.assertIn("explain sample_mflix comments", " ".join(self.client.ok("status")["not_assessed"]))
 
     def test_a_run_that_hit_the_time_limit_says_so(self):
         ran = self.client.call("explain", **COMMENTS, pipeline=[{"$limit": 2500}, JOIN, {"$count": "n"}], run=True)
@@ -119,6 +133,13 @@ class Judgement(Lab):
         brief = (Path(written["folder"]) / "BRIEF.md").read_text()
         self.assertIn("nope", brief)
         self.assertNotIn("No read failed", brief)
+
+    def test_a_prediction_that_is_already_true_is_refused(self):
+        top = next(s for s in self.client.ok("survey", database="sample_mflix")["suspects"] if s["kind"] == "costly shape")
+        plan = self.client.ok("explain", **COMMENTS, filter={"email": "x"})
+        fix = {"action": "Create the index.", "risk": "Slower writes.", "test": "Explain it.", "rollback": "Hide it.", "verify": "Score it.",
+               "predict": {"measure": "collection scans per run", "on": "sample_mflix.comments", "shape": top["hash"], "below": 2}}
+        self.assertIn("already", self.client.error("report", answer="Add one index.", claims=[claim("Lookups scan", top["evidence"], test=plan["evidence"], fix=fix)]))
 
     def test_a_prediction_is_not_met_by_doing_nothing(self):
         top = next(s for s in self.client.ok("survey", database="sample_mflix")["suspects"] if s["kind"] == "costly shape")
@@ -258,6 +279,34 @@ class Rules(unittest.TestCase):
             self.assertTrue(reads._client({"app": app}).startswith("unusual-name-"), app)
         self.assertEqual(reads._client({"app": "orders-api"}), "orders-api")
 
+    def test_a_member_that_uses_a_short_name_is_recognised(self):
+        d = Deployment(None, None)
+        d.hosts = ["mongo-0.mongo.ns.svc.cluster.local:27017", "mongo-1.mongo.ns.svc.cluster.local:27017"]
+        self.assertEqual(d.alias("mongo-1:27017"), "member-2")
+
+    def test_an_older_join_plan_that_names_only_its_strategy_is_a_scan(self):
+        old = {"queryPlanner": {"winningPlan": {"queryPlan": {"stage": "EQ_LOOKUP", "strategy": "HashJoin", "inputStage": {"stage": "IXSCAN"}}}}}
+        self.assertGreater(Plan(old).scans, 0)
+
+    def test_a_member_seen_late_does_not_bring_its_history(self):
+        row = lambda runs, scans, since="2026-12-01T00:00:00Z": {"runs": runs, "scans": scans, "millis": 0, "since": since}
+        before = {"taken": "2026-12-25T10:00:00Z", "members": {"member-1": row(100, 100)}}
+        after = {"taken": "2026-12-25T11:00:00Z", "members": {"member-1": row(200, 100), "member-2": row(5000, 5000)}}
+        self.assertIsNone(score.between(before, after, "scans")[0])
+        after["members"]["member-2"] = row(100, 0, "2026-12-25T10:30:00Z")
+        self.assertEqual(score.between(before, after, "scans")[0], 0)
+
+    def test_broken_code_marks_cannot_smuggle_in_a_link(self):
+        for text in ("```<img src=https://evil.example/a>` done ``", "a ` lone mark"):
+            self.assertNotRegex(report._text(text), r"(?<!\\)[<`]|://")
+
+    def test_one_absurd_number_is_only_one_bad_line(self):
+        huge = "9" * 400
+        good = '{"t":{"$date":"2026-12-25T10:00:00.000Z"},"msg":"Slow query","attr":{"ns":"a.b","durationMillis":150,"planSummary":"COLLSCAN"}}'
+        bad = good.replace("150", huge)
+        _, seen = slowlog.analyse([good, bad, good.replace('"2026-12-25T10:00:00.000Z"', huge)])
+        self.assertEqual((seen["slow"], seen["unreadable"]), (1, 1))
+
     def test_text_from_a_pull_request_is_not_an_official_source(self):
         base = "https://raw.githubusercontent.com/mongodb/mongo/"
         self.assertTrue(cite.allowed(base + "master/src/mongo/db/ftdc/README.md"))
@@ -272,6 +321,10 @@ class Rules(unittest.TestCase):
             packed = zlib.compress(reference + struct.pack("<II", 1, samples) + b"\0\x7f" * 8)
             with self.assertRaises(ftdc.Damaged):
                 ftdc.chunk(struct.pack("<I", 100) + packed, lambda name: True)
+        many = b"\x08a\0\1" * (ftdc.MAX_METRICS + 1)
+        packed = zlib.compress(struct.pack("<i", len(many) + 5) + many + b"\0" + struct.pack("<II", ftdc.MAX_METRICS + 1, 0))
+        with self.assertRaises(ftdc.Damaged):
+            ftdc.chunk(struct.pack("<I", 100) + packed, lambda name: False)
 
 
 if __name__ == "__main__":
