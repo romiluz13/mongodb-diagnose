@@ -13,7 +13,7 @@ from functools import lru_cache
 from itertools import accumulate, islice
 from pathlib import Path
 
-from basics import Unavailable, check
+from basics import Unavailable, check, label
 
 MAX_FILE = 64 << 20
 MAX_CHUNK = 8 << 20       # unpacked; a real one is well under 2 MB
@@ -321,7 +321,9 @@ def timeline(folder, start=None, end=None):
     series, bad = read(folder, start, end)
     rows, first, last = summarise(series)
     if not rows:
-        raise Unavailable("Too few samples in that time window to tell a peak from the usual level. Use a window of at least ten seconds.")
+        raise Unavailable("Too few samples to tell a peak from the usual level. " + (
+            f"These files are damaged or unknown, so samples may be missing: {', '.join(label(name) for name in bad[:5])}." if bad
+            else "Use a window of at least ten seconds."))
     moved = []
     for row in rows:
         floor = 1 << 20 if row["unit"].startswith("bytes") else 1

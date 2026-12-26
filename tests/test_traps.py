@@ -234,15 +234,34 @@ class DamagedFiles(Lab):
         self.client.ok("open", goal="Read damaged files")
         self.place = Path(self.folder.name) / "copy"
         self.place.mkdir()
-        source = max(Path(DATA, "diagnostic.data").glob("metrics.2*"), key=lambda p: p.stat().st_size)
+        source = min(Path(DATA, "diagnostic.data").glob("metrics.2*"))      # the oldest: finished, and there on a new server too
         self.copy = self.place / source.name
         shutil.copyfile(source, self.copy)
 
-    def test_a_cut_file_is_read_as_far_as_it_goes_and_named(self):
+    def test_a_cut_file_is_read_as_far_as_it_goes(self):
+        whole, _ = ftdc.read(self.copy)
         self.copy.write_bytes(self.copy.read_bytes()[:int(self.copy.stat().st_size * 0.9)])
+        part, bad = ftdc.read(self.place)
+        self.assertEqual(bad, [self.copy.name])
+        name = max(part, key=lambda n: len(part[n]))
+        self.assertGreater(len(part[name]), 0)
+        self.assertLess(len(part[name]), len(whole[name]))
+        self.assertEqual(part[name], whole[name][:len(part[name])])
+
+    def test_damage_is_named_beside_what_was_read(self):
+        for path in Path(DATA, "diagnostic.data").glob("metrics.*"):
+            if not path.name.endswith(".temp"):      # a running server renames it at any moment
+                shutil.copyfile(path, self.place / path.name)
         (self.place / "metrics.garbage").write_bytes(b"not a metrics file at all")
-        found = self.client.ok("flight_recorder", folder="copy")
-        self.assertEqual(sorted(found["damaged_files"]), sorted([self.copy.name, "metrics.garbage"]))
+        self.assertEqual(self.client.ok("flight_recorder", folder="copy")["damaged_files"], ["metrics.garbage"])
+
+    def test_too_few_samples_beside_damage_blames_the_damage(self):
+        whole, _ = ftdc.read(self.copy)
+        begin = int(min(points[0][0] for points in whole.values())) + 1
+        (self.place / "metrics.garbage").write_bytes(b"not a metrics file at all")
+        refused = self.client.error("flight_recorder", folder="copy", start=ftdc.moment(begin), end=ftdc.moment(begin + 1))
+        self.assertIn("Too few samples", refused)
+        self.assertIn("metrics.garbage", refused)
 
     def test_a_length_that_points_backwards_ends(self):
         self.copy.unlink()
