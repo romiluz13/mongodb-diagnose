@@ -71,7 +71,7 @@ class Plans(Lab):
         self.assertIn("explain sample_mflix comments", " ".join(self.client.ok("status")["not_assessed"]))
 
     def test_a_run_that_hit_the_time_limit_says_so(self):
-        ran = self.client.call("explain", **COMMENTS, pipeline=[{"$limit": 2500}, JOIN, {"$count": "n"}], run=True)
+        ran = self.client.call("explain", **COMMENTS, pipeline=[JOIN, {"$count": "n"}], run=True)      # far more than ten seconds of work
         # MongoDB answers with a half-finished plan or with an error, whichever comes first.
         if ran.get("isError"):
             self.assertIn("did not finish the query: the read passed its time limit", ran["content"][0]["text"])
@@ -240,13 +240,9 @@ class DamagedFiles(Lab):
 
     def test_a_cut_file_is_read_as_far_as_it_goes(self):
         whole, _ = ftdc.read(self.copy)
-        self.copy.write_bytes(self.copy.read_bytes()[:int(self.copy.stat().st_size * 0.9)])
-        part, bad = ftdc.read(self.place)
-        self.assertEqual(bad, [self.copy.name])
-        name = max(part, key=lambda n: len(part[n]))
-        self.assertGreater(len(part[name]), 0)
-        self.assertLess(len(part[name]), len(whole[name]))
-        self.assertEqual(part[name], whole[name][:len(part[name])])
+        data = self.copy.read_bytes()
+        self.copy.write_bytes(data + data[:100])      # the damage starts right after the last good block, however few there are
+        self.assertEqual(ftdc.read(self.place), (whole, [self.copy.name]))
 
     def test_damage_is_named_beside_what_was_read(self):
         for path in Path(DATA, "diagnostic.data").glob("metrics.*"):
