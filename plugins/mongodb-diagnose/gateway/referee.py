@@ -138,7 +138,7 @@ class Referee:
                 ops, start = number(access.get("ops")), date(access.get("since"))
                 if row.get("name") != name or ops is None or start is None:
                     continue
-                member = self.d.alias(row.get("host") or host)
+                member = self.d.alias(host if self.d.hosts else row.get("host") or host)
                 window = since(access.get("since"))
                 self.fact(f"uses of index {label(name)}", ops, "operations", member, window, f"{attempt} $indexStats")
                 usage.append({"member": member, "ops": ops, "window": window, "days": (now - start).total_seconds() / 86400})

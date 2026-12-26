@@ -257,7 +257,7 @@ class Desk:
         if data is None:
             raise Unavailable(f"Could not read the server's log: {why}. A copied log file works too.")
         groups, seen = slowlog.analyse(data.get("logs") or [])
-        result = slowlog.summary(groups, seen, case.record, f"{attempt} server log", d.alias(d.host))
+        result = slowlog.summary(groups, seen, case.record, f"{attempt} server log", d.alias(d.answering()))
         return {**result, "limits": "The server keeps about 1,024 recent lines in memory. On a busy member that can be a few minutes."}
 
     def do_flight_recorder(self, folder, start=None, end=None):

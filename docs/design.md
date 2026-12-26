@@ -21,7 +21,7 @@ The assistant talks to one small server, the gateway. The gateway starts MongoDB
 
 **Every member is asked.** Counters belong to one member. An application that reads from secondaries leaves nothing on the primary, so `survey` connects to each member, including the ones your connection string leaves out, checks that it belongs to the same replica set, and says which ones it could not reach.
 
-**Waiting is separate from working.** Query statistics hold the time a query took, the time it worked and the time it queued. A well-indexed query that mostly waits is a victim, and another index cannot help it. A query that waits and also scans is not cleared: many copies of it can fill the queue and then stand in it. The part that nothing explains is shown as unexplained.
+**Waiting is separate from working.** Query statistics hold the time a query took, the time it worked and the time it queued. A well-indexed query that mostly waits is a victim, and another index cannot help it. A query that waits and also does real work scanning is not cleared: many copies of it can fill the queue and then stand in it. The part that nothing explains is shown as unexplained.
 
 **The flight recorder is read directly.** `diagnostic.data` holds the server's own samples, one a second, from before anyone looked. MongoDB describes the format in its [source](https://github.com/mongodb/mongo/blob/master/src/mongo/db/ftdc/README.md) but promises nothing about it. The decoder is tested against the numbers the running server reports about itself. A file that does not fit is named, never guessed.
 

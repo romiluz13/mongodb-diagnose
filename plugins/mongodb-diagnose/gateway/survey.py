@@ -62,7 +62,7 @@ class Survey:
         for (host, name), (rows, attempt) in zip(reads, found):
             sizes[name] = max(sizes.get(name, 0), sum(number(r.get("count")) or 0 for r in rows or []))
             for row in rows or []:
-                self.collection(name, row, attempt)
+                self.collection(name, row, attempt, host if d.hosts else row.get("host"))
         self.judge = self.indexes([(host, name, connections[host]) for host, name in reads], bool(unseen))
         covered = []
         for host, (rows, whole, attempt) in zip(connections, d.shapes(self.database, connections=tuple(connections.values()))):
@@ -76,8 +76,8 @@ class Survey:
             "No query statistics were available for this database."
         return self.result(len(names))
 
-    def collection(self, name, row, attempt):
-        on, member = f"{self.database}.{label(name)}", self.deployment.alias(row.get("host"))
+    def collection(self, name, row, attempt, host):
+        on, member = f"{self.database}.{label(name)}", self.deployment.alias(host)
         self.members.add(member)
         window, source = "since the member started", f"{attempt} $collStats"
         count, scans = number(row.get("count")), number(row.get("scans")) or 0
@@ -183,7 +183,9 @@ class Survey:
         waits = t["average"] >= 5 and waiting >= t["total"] / 2
         scans, docs, returned = number(row.get("scans")) or 0, number(row.get("docs")) or 0, number(row.get("returned")) or 0
         wasteful = docs >= 1000 * t["count"] and docs >= 100 * max(returned, 1)
-        scans = scans if scans >= t["count"] / 10 else 0      # one stray scan in thousands of runs explains nothing
+        stray = 0
+        if scans * size < 100 * t["count"]:      # a few scans among thousands of runs explain nothing
+            stray, scans = scans, 0
         costly = (scans or wasteful) and (size >= SMALL or docs >= 1000 * t["count"])
         if waits and not costly and not background:
             evidence = base() + [fact("time working", t["working"], "ms"), fact("time queued for a ticket", t["queued"], "ms")]
@@ -194,7 +196,8 @@ class Survey:
                 cause = "queued for permission to run, behind other work"
             self.suspect("waiting", on, t["total"] / 1000,
                          f"This query averages {show(t['average'])} ms but spends {show(100 * waiting / t['total'])}% of it {cause}. "
-                         "An index will not help it: find the work it waits behind.",
+                         + (f"Only {show(stray)} of its runs read the whole collection, so an index is not the main answer" if stray else "An index will not help it")
+                         + ": find the work it waits behind.",
                          evidence, shape=text, hash=hashed, span=(first, last), next="Look at the costliest working shape in the same window, or read the flight recorder.")
             return
         if background or not costly:

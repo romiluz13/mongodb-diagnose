@@ -85,7 +85,7 @@ def operations(d):
         {"$sort": {"longest": -1}}, {"$limit": 200}], what="Current operations")
     if rows is None:
         raise Unavailable(f"Could not read current operations: {d.last_gap()}.")
-    clients, running, member = {}, [], d.alias(d.host)
+    clients, running, member = {}, [], d.alias(d.answering())
     for row in rows:
         key, count = row.get("_id") or {}, number(row.get("count")) or 0
         app = _client(key)
@@ -129,7 +129,7 @@ def warnings(d):
         # Only the server's fixed message. Its attributes can hold paths and host names.
         if isinstance(row, dict) and isinstance(row.get("msg"), str) and row["msg"][:300] not in found:
             found.append(row["msg"][:300])
-    return {"member": d.alias(d.host), "warnings": found, "read_this": "MongoDB wrote these when it started. Most are about safety or setup, not today's slowness."}
+    return {"member": d.alias(d.answering()), "warnings": found, "read_this": "MongoDB wrote these when it started. Most are about safety or setup, not today's slowness."}
 
 
 # Atlas. Shapes follow the output schemas shipped with MongoDB's MCP server 3.6.0.

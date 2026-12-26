@@ -7,6 +7,7 @@ from upstream import member_uri, seeds
 WRITERS = re.compile(r"write|dbAdmin|dbOwner|^root$|atlasAdmin|clusterAdmin|clusterManager|hostManager|restore|userAdmin|enableSharding", re.I)
 INTERNAL = {"admin", "config", "local"}
 SHARDED = "sharded cluster ID"
+WHO = [{"$currentOp": {"allUsers": False, "idleConnections": False}}, {"$limit": 1}, {"$project": {"_id": 0, "host": 1}}]
 
 
 def database_name(value):
@@ -32,6 +33,7 @@ class Deployment:
     def __init__(self, upstream, case):
         self.upstream, self.case = upstream, case
         self.direct, self.start = None, 0
+        self.hosts, self.arbiters = [], []
         self.names = {}      # what a member calls itself: its name in the replica set
 
     def call(self, tool, args, *, cost="read", seconds=30, connection="preconfigured"):
@@ -81,11 +83,11 @@ class Deployment:
         config = self._find("local", "system.replset", {"members.host": 1, "members.arbiterOnly": 1, "members.hidden": 1, "settings.replicaSetId": 1})
         if config:
             stable, kind = config[0].get("settings", {}).get("replicaSetId"), "replica set ID"
+            self.arbiters = [m.get("host") for m in config[0].get("members", []) if m.get("arbiterOnly")]
             self.hosts = sorted(m["host"] for m in config[0].get("members", []) if not m.get("arbiterOnly") and isinstance(m.get("host"), str))
         else:
             cluster = self._find("config", "version", {"clusterId": 1})
             stable, kind = cluster[0].get("clusterId") if cluster else None, SHARDED
-            self.hosts = []
         if not stable:
             stable, kind = host.lower(), "host name only (weaker)"
         self.host = self._listed(host)
@@ -94,7 +96,7 @@ class Deployment:
     def _listed(self, host):
         """The replica set's name for a member. Atlas lists a different port from the one the member reports."""
         host = self.names.get(host, host) if isinstance(host, str) else host
-        if host in self.hosts or not isinstance(host, str):
+        if host in self.hosts or host in self.arbiters or not isinstance(host, str):
             return host
         if len(self.hosts) == 1:        # a container or a proxy can report a name that is not in the list
             return self.hosts[0]
@@ -132,31 +134,39 @@ class Deployment:
         """{host: connection} for every data-bearing member that can be reached and proves it belongs to this replica set."""
         if self.direct is None or self.start != self.upstream.starts:
             self.start = self.upstream.starts
-            addresses = seeds(self.upstream.uri) if len(self.hosts) > 1 else []
-            if len(addresses) < len(self.hosts) > 1 or self.hosts and self.host not in self.hosts:
-                known = {self._listed(a) for a in addresses} | {self.host}      # the string can leave members out; the set knows them all
-                addresses = addresses + [h for h in self.hosts if h not in known]
-            dialled = [(a, u) for a, u in ((a, member_uri(self.upstream.uri, a)) for a in addresses[:12]) if u]
+            addresses = seeds(self.upstream.uri) if self.hosts else []
+            known = {self._listed(a) for a in addresses}       # the string can leave members out; the set knows them all
+            addresses = [a for a in addresses + [h for h in self.hosts if h not in known] if a not in self.arbiters]
+            dialled = [(a, u) for a, u in ((a, member_uri(self.upstream.uri, a)) for a in addresses[:12]) if u] if len(self.hosts) > 1 else []
             calls = [("connect", {"connectionString": u}) for _, u in dialled]
             # The case file records that members were contacted, never the strings used to do it.
             opened = self.case.send("read", [["connect", {"member": i}] for i in range(len(calls))],
                                     lambda: self.upstream.calls(calls, 25)) if calls else []
             ready = [(a, d["connectionId"]) for (a, _), (d, _, _) in zip(dialled, opened) if d and isinstance(d.get("connectionId"), str)]
-            who = self.many([(c, "admin", None, [{"$currentOp": {"allUsers": False, "idleConnections": False}}, {"$limit": 1},
-                                                 {"$project": {"_id": 0, "host": 1}}]) for _, c in ready], "Members")
+            called = [rows[0].get("host") if rows else None for rows, _ in self.many([(c, "admin", None, WHO) for _, c in ready], "Members")]
             found = {}
-            for (address, connection), (rows, _) in zip(ready, who):
-                if not rows or not self._same(connection):
+            for (address, connection), name in zip(ready, called):
+                if not name or name in self.arbiters or not self._same(connection):
                     continue
-                # The set can list an address while the member introduces itself by another name. Whoever answers there is that member.
-                called = rows[0].get("host")
-                host = next((h for h in (self._listed(called), self._listed(address)) if h in self.hosts), None)
+                # The set can list an address while the member introduces itself by another name. Whoever answers there
+                # is that member. A name that two machines share says nothing.
+                only = called.count(name) == 1
+                host = next((h for h in ([self._listed(name)] if only else []) + [self._listed(address)] if h in self.hosts), None)
                 if host:
-                    self.names[called] = host
                     found.setdefault(host, connection)
-            self.host = self._listed(self.host)
-            self.direct = {self.host: "preconfigured", **{h: c for h, c in found.items() if h != self.host}}
+                    if only:
+                        self.names[name] = host
+            if len(found) < max(1, len(self.hosts)):
+                # The ordinary connection follows the primary, so ask who it reaches now. After a failover that is another member.
+                host = self._listed(self.answering())
+                found.setdefault(host, "preconfigured")
+            self.host, self.direct = self._listed(self.host), found
         return self.direct, [self.alias(h) for h in self.hosts if h not in self.direct]
+
+    def answering(self):
+        """The member that the ordinary connection reaches at this moment."""
+        rows, _ = self.documents("admin", WHO, what="Who answers")
+        return rows[0].get("host") if rows else self.host
 
     def _same(self, connection):
         data, _, _ = self.call("find", {"database": "local", "collection": "system.replset", "filter": {}, "limit": 1,

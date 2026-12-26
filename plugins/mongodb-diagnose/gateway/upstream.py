@@ -99,14 +99,14 @@ def member_uri(uri, host):
     for option in (options or "").split("&"):
         key, _, value = option.partition("=")
         if key and key.lower() not in ("replicaset", "readpreference", "readpreferencetags", "maxstalenessseconds",
-                                       "directconnection", "loadbalanced", "srvservicename", "srvmaxhosts"):
+                                       "directconnection", "loadbalanced", "serverselectiontimeoutms", "connecttimeoutms", "srvservicename", "srvmaxhosts"):
             kept[key] = value
     lower = {k.lower() for k in kept}
     if srv and not lower & {"tls", "ssl"}:
         kept["tls"] = "true"
     if user and "authsource" not in lower:       # a database in the path is where the driver signs in
         kept["authSource"] = "admin" if srv or not database else database
-    kept["directConnection"] = "true"
+    kept.update(directConnection="true", serverSelectionTimeoutMS="5000", connectTimeoutMS="5000")    # one silent member must not cost the others
     return f"mongodb://{user + '@' if user else ''}{host}/?" + "&".join(f"{k}={v}" for k, v in kept.items())
 
 

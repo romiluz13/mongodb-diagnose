@@ -1,6 +1,9 @@
-"""Ways to be confidently wrong, each one found on this server by a reviewer. All data is real; damaged files are real files, cut."""
+"""Ways to be confidently wrong, each one found on this server by a reviewer. Every database answer
+comes from a real server, and damaged files are real files that were cut or altered. Class Rules needs no server: it checks
+text rules, and what happens with files that somebody built to do harm."""
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -18,11 +21,7 @@ import cite  # noqa: E402
 import ftdc  # noqa: E402
 import reads  # noqa: E402
 import report  # noqa: E402
-import score  # noqa: E402
-import slowlog  # noqa: E402
 import upstream  # noqa: E402
-from deployment import Deployment  # noqa: E402
-from explain import Plan  # noqa: E402
 
 URI = os.environ.get("DIAGNOSE_LAB_URI")
 DATA = os.environ.get("DIAGNOSE_LAB_DATA")
@@ -136,12 +135,12 @@ class Judgement(Lab):
         self.assertIn("nope", brief)
         self.assertNotIn("No read failed", brief)
 
-    def test_a_prediction_that_is_already_true_is_refused(self):
+    def test_a_prediction_that_cannot_fail_is_refused(self):
         top = next(s for s in self.client.ok("survey", database="sample_mflix")["suspects"] if s["kind"] == "costly shape")
         plan = self.client.ok("explain", **COMMENTS, filter={"email": "x"})
         fix = {"action": "Create the index.", "risk": "Slower writes.", "test": "Explain it.", "rollback": "Hide it.", "verify": "Score it.",
-               "predict": {"measure": "collection scans per run", "on": "sample_mflix.comments", "shape": top["hash"], "below": 2}}
-        self.assertIn("already", self.client.error("report", answer="Add one index.", claims=[claim("Lookups scan", top["evidence"], test=plan["evidence"], fix=fix)]))
+               "predict": {"measure": "collection scans per run", "on": "sample_mflix.comments", "shape": top["hash"], "below": 1}}
+        self.assertIn("could not fail", self.client.error("report", answer="Add one index.", claims=[claim("Lookups scan", top["evidence"], test=plan["evidence"], fix=fix)]))
 
     def test_a_prediction_is_not_met_by_doing_nothing(self):
         top = next(s for s in self.client.ok("survey", database="sample_mflix")["suspects"] if s["kind"] == "costly shape")
@@ -256,17 +255,19 @@ class DamagedFiles(Lab):
     def test_bad_log_lines_do_not_stop_the_good_ones(self):
         log = max(Path(DATA).glob("mongod.log*"), key=lambda p: p.stat().st_size)
         bad = b'{"t":{"$date":1e300},"msg":"Slow query","attr":{}}\n' + b"[" * 60000 + b"\n"
-        (self.place / "log").write_bytes(bad + log.read_bytes())
+        real = log.read_bytes()
+        absurd = re.sub(rb'"\$date":"[^"]*"', b'"$date":' + b"9" * 400, real.splitlines(keepends=True)[0])
+        (self.place / "log").write_bytes(bad + absurd + real)
         found = self.client.ok("slow_log", file="copy/log")
         self.assertGreater(found["slow_queries"], 0)
-        self.assertGreaterEqual(found["unreadable_lines"], 2)
+        self.assertGreaterEqual(found["unreadable_lines"], 3)
 
 
 @unittest.skipUnless(SET, "DIAGNOSE_LAB_SET is not set: no real replica set with three members")
 class ThreeMembers(Lab):
     def test_every_member_is_read_and_a_missing_one_is_admitted(self):
         client = self.connect(SET)
-        self.assertEqual(client.ok("open", goal="Three members")["answering_member"], "member-1")
+        self.assertIn(client.ok("open", goal="Three members")["answering_member"], ("member-1", "member-2", "member-3"))
         found = client.ok("survey", database="sample_mflix")
         self.assertEqual((found["seen_from"], found["not_assessed"]), (["member-1", "member-2", "member-3"], []))
         # Only the second member was asked these queries. The primary knows nothing about them.
@@ -283,9 +284,19 @@ class ThreeMembers(Lab):
         finally:
             docker("start")
 
+    def test_a_failover_does_not_mix_up_the_members(self):
+        client = self.connect(SET)
+        client.ok("open", goal="Failover")
+        shell = ["docker", "exec", "mongodb-diagnose-lab-1", "mongosh", "--quiet", "--port", "27201", "--eval"]
+        subprocess.run([*shell, "rs.stepDown(30, 15)"], check=True, capture_output=True)
+        found = client.ok("survey", database="sample_mflix")
+        self.assertEqual(found["seen_from"], ["member-1", "member-2", "member-3"])
+        self.assertIn("60 on member-2", next(s["why"] for s in found["suspects"] if s["kind"] == "scan"))
+        self.assertNotIn("on member-1", next(s["why"] for s in found["suspects"] if s["kind"] == "scan"))
+
 
 class Rules(unittest.TestCase):
-    """Small rules that need no server."""
+    """Text rules and hostile input. Nothing here stands in for a database."""
 
     def test_times_are_utc_whatever_the_log_used(self):
         self.assertEqual(basics.stamp(basics.date("2026-12-25T16:20:00.000+02:00")), "2026-12-25T14:20:00Z")
@@ -303,33 +314,9 @@ class Rules(unittest.TestCase):
             self.assertTrue(reads._client({"app": app}).startswith("unusual-name-"), app)
         self.assertEqual(reads._client({"app": "orders-api"}), "orders-api")
 
-    def test_a_member_that_uses_a_short_name_is_recognised(self):
-        d = Deployment(None, None)
-        d.hosts = ["mongo-0.mongo.ns.svc.cluster.local:27017", "mongo-1.mongo.ns.svc.cluster.local:27017"]
-        self.assertEqual(d.alias("mongo-1:27017"), "member-2")
-
-    def test_an_older_join_plan_that_names_only_its_strategy_is_a_scan(self):
-        old = {"queryPlanner": {"winningPlan": {"queryPlan": {"stage": "EQ_LOOKUP", "strategy": "HashJoin", "inputStage": {"stage": "IXSCAN"}}}}}
-        self.assertGreater(Plan(old).scans, 0)
-
-    def test_a_member_seen_late_does_not_bring_its_history(self):
-        row = lambda runs, scans, since="2026-12-01T00:00:00Z": {"runs": runs, "scans": scans, "millis": 0, "since": since}
-        before = {"taken": "2026-12-25T10:00:00Z", "members": {"member-1": row(100, 100)}}
-        after = {"taken": "2026-12-25T11:00:00Z", "members": {"member-1": row(200, 100), "member-2": row(5000, 5000)}}
-        self.assertIsNone(score.between(before, after, "scans")[0])
-        after["members"]["member-2"] = row(100, 0, "2026-12-25T10:30:00Z")
-        self.assertEqual(score.between(before, after, "scans")[0], 0)
-
     def test_broken_code_marks_cannot_smuggle_in_a_link(self):
         for text in ("```<img src=https://evil.example/a>` done ``", "a ` lone mark"):
             self.assertNotRegex(report._text(text), r"(?<!\\)[<`]|://")
-
-    def test_one_absurd_number_is_only_one_bad_line(self):
-        huge = "9" * 400
-        good = '{"t":{"$date":"2026-12-25T10:00:00.000Z"},"msg":"Slow query","attr":{"ns":"a.b","durationMillis":150,"planSummary":"COLLSCAN"}}'
-        bad = good.replace("150", huge)
-        _, seen = slowlog.analyse([good, bad, good.replace('"2026-12-25T10:00:00.000Z"', huge)])
-        self.assertEqual((seen["slow"], seen["unreadable"]), (1, 1))
 
     def test_text_from_a_pull_request_is_not_an_official_source(self):
         base = "https://raw.githubusercontent.com/mongodb/mongo/"

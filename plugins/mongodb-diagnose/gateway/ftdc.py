@@ -7,14 +7,16 @@ differences in turn, as varints, with runs of zeros shortened. The format is int
 import re
 import struct
 import zlib
+from bisect import bisect_right
 from datetime import datetime, timezone
-from itertools import islice
+from functools import lru_cache
+from itertools import accumulate, islice
 from pathlib import Path
 
 from basics import Unavailable, check
 
 MAX_FILE = 64 << 20
-MAX_CHUNK = 64 << 20
+MAX_CHUNK = 8 << 20       # unpacked; a real one is well under 2 MB
 MAX_FILES = 200
 MAX_SAMPLES = 10_000      # in one chunk; the server writes 300
 MAX_METRICS = 100_000     # in one chunk; a real server has a few thousand
@@ -50,6 +52,8 @@ def numbers(data, at=0, prefix=""):
         kind = data[at]
         name, at = _cstring(data, at + 1)
         name = prefix + name
+        if len(name) > 1000:         # nested names repeat their parents, so a tiny file could fill the memory
+            raise Damaged
         if kind == 0x01:
             value = struct.unpack_from("<d", data, at)[0]
             yield name, int(value) if abs(value) < 2 ** 63 else 0
@@ -86,6 +90,26 @@ def numbers(data, at=0, prefix=""):
             raise Damaged
 
 
+STEP = re.compile(rb"\x00[\x80-\xff]*[\x00-\x7f]|[\x80-\xff]*[\x01-\x7f]")      # a run of zeros, or one difference
+
+
+def _varint(data):
+    if len(data) > 10:
+        raise Damaged
+    value = 0
+    for place, byte in enumerate(data):
+        value |= (byte & 0x7F) << 7 * place
+    return value
+
+
+class _Lengths(dict):
+    """How many samples each kind of step covers. Most steps repeat, so each is worked out once."""
+
+    def __missing__(self, step):
+        self[step] = found = 1 if step[0] else _varint(step[1:]) + 1
+        return found
+
+
 def chunk(data, wanted):
     """Decode one metric chunk to {path: [values]}, keeping only the wanted paths."""
     if len(data) < 5 or struct.unpack_from("<I", data)[0] > MAX_CHUNK:
@@ -99,50 +123,31 @@ def chunk(data, wanted):
     metrics, samples = struct.unpack_from("<II", raw, size)
     if metrics != len(first) or metrics > MAX_METRICS or samples > MAX_SAMPLES:
         raise Damaged
-    at, zeros, series, end = size + 8, 0, {}, len(raw)
-    for name, value in first:
-        keep = [value] if wanted(name) else None
-        if keep and len(series) >= MAX_SERIES:
+    # The differences form one long column: all samples of the first metric, then of the second. Only a few dozen of
+    # some thousand metrics matter here, so find where each step ends first and decode just the wanted stretches.
+    body = raw[size + 8:]
+    steps = STEP.findall(body)
+    if sum(map(len, steps)) != len(body):
+        raise Damaged
+    ends = list(accumulate(map(_Lengths().__getitem__, steps)))
+    if samples and (not ends or ends[-1] < metrics * samples):
+        raise Damaged
+    series = {}
+    for place, (name, value) in enumerate(first):
+        if not wanted(name):
+            continue
+        if len(series) >= MAX_SERIES:
             raise Damaged
-        left = samples
-        while left:
-            if zeros:                      # a run of zeros can cross from one metric into the next
-                run = min(zeros, left)
-                zeros -= run
-                left -= run
-                if keep is not None:
-                    keep.extend([value] * run)
-                continue
-            delta = shift = 0
-            while True:
-                if at >= end or shift > 63:
-                    raise Damaged
-                byte = raw[at]
-                at += 1
-                delta |= (byte & 0x7F) << shift
-                if byte < 0x80:
-                    break
-                shift += 7
-            if delta:
-                value = (value + delta) & 0xFFFFFFFFFFFFFFFF
+        keep, start, stop = [value], place * samples, (place + 1) * samples
+        i = bisect_right(ends, start)
+        while start < stop:
+            if steps[i][0]:
+                value = (value + _varint(steps[i])) & 0xFFFFFFFFFFFFFFFF
                 value = value - (1 << 64) if value >> 63 else value
-                left -= 1
-                if keep is not None:
-                    keep.append(value)
-            else:
-                count = shift = 0
-                while True:
-                    if at >= end or shift > 63:
-                        raise Damaged
-                    byte = raw[at]
-                    at += 1
-                    count |= (byte & 0x7F) << shift
-                    if byte < 0x80:
-                        break
-                    shift += 7
-                zeros = count + 1
-        if keep is not None:
-            series[name] = keep
+            upto = min(ends[i], stop)        # a run of zeros can cross from one metric into the next
+            keep.extend([value] * (upto - start))
+            start, i = upto, i + 1
+        series[name] = keep
     return series
 
 
@@ -175,6 +180,26 @@ def documents(data):
         at += size
 
 
+def _spans(data):
+    """The metric chunks as (start, start of the next one or None, bytes). What comes before damage is still returned."""
+    held = problem = None
+    try:
+        for kind, start, body in documents(data):
+            if kind != 1:
+                continue
+            if start is None or body is None:
+                raise Damaged
+            if held:
+                yield held[0], start, held[1]
+            held = start, body
+    except (Damaged, struct.error, ValueError, IndexError) as error:
+        problem = error
+    if held:
+        yield held[0], None, held[1]
+    if problem:
+        raise problem
+
+
 # What each series means to a person. "rate" counters are shown per second.
 SERIES = [
     (r"serverStatus\.opcounters\.(insert|query|update|delete|getmore|command)$", "{0} operations", "per second", "rate"),
@@ -203,6 +228,7 @@ COMPILED = [(re.compile(r"(?:^|\.)" + pattern), *rest) for pattern, *rest in SER
 CLOCK = re.compile(r"^start$")
 
 
+@lru_cache(20_000)      # every chunk repeats the same few thousand names
 def _wanted(name):
     return bool(CLOCK.search(name)) or any(p.search(name) for p, *_ in COMPILED)
 
@@ -226,10 +252,8 @@ def read(folder, start=None, end=None):
                 continue
             check(path.stat().st_size <= MAX_FILE, "A metrics file is larger than 64 MB.")
             data = path.read_bytes()
-            for kind, first, body in documents(data):
-                if kind == 1 and first is None:
-                    raise Damaged
-                if kind != 1 or body is None or end and first / 1000 > end:
+            for first, following, body in _spans(data):
+                if end and first / 1000 > end or start and following and following / 1000 < start:
                     continue
                 values = chunk(body, _wanted)
                 clock = next((values[k] for k in values if CLOCK.search(k)), None)

@@ -63,8 +63,9 @@ def judge(prediction, report, applied, now):
 
 def ready(prediction, taken):
     """Refuse a prediction that could not fail, or could not be scored."""
-    runs = sum(m["runs"] for m in taken["members"].values())
-    check(runs, "The statistics hold no runs of that query shape now, so a prediction about it could never be scored. Leave out predict.")
-    now = sum(m[MEASURES[prediction["measure"]][0]] for m in taken["members"].values()) / runs
-    check(now >= prediction["below"], f"{prediction['id']} is already true: {prediction['measure']} is {show(now)} now. Predict a number the fix has to earn, or leave out predict.")
+    counted = MEASURES[prediction["measure"]][0]
+    check(any(m["runs"] for m in taken["members"].values()),
+          "The statistics hold no runs of that query shape now, so a prediction about it could never be scored. Leave out predict.")
+    check(any(m[counted] for m in taken["members"].values()), f"{prediction['id']} is already true: {prediction['measure']} is zero. Leave out predict.")
+    check(counted != "scans" or prediction["below"] < 1, f"{prediction['id']} could not fail: expect less than one collection scan per run, for example 0.05.")
     return taken
