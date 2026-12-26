@@ -46,9 +46,10 @@ class Tools(unittest.TestCase):
 
     def test_read_fields_shows_names_and_types_but_no_values(self):
         found = self.client.ok("read", what="fields", database="sample_mflix", collection="movies")
-        # A few films in the public data really have a text year, and a sample sometimes catches one.
-        self.assertIn("Number", found["fields"]["year"].split(" or "))
-        self.assertEqual(found["fields"]["imdb.rating"], "Number")
+        # A few films in the public data really have a text year or rating, and a sample sometimes catches one.
+        for name in ("year", "imdb.rating"):
+            self.assertIn("Number", found["fields"][name].split(" or "))
+            self.assertLessEqual(set(found["fields"][name].split(" or ")), {"Number", "String"})
 
     def test_read_operations_counts_clients_without_addresses(self):
         found = self.client.ok("read", what="operations")
