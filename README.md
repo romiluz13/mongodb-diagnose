@@ -61,9 +61,22 @@ You get `BRIEF.md` with the answer, the fix and how sure it is, `FIX-PLAN.md` wi
 
 The same model (Claude Sonnet) and the same server, with MongoDB's own MCP server on one side and this plugin on the other. Five questions, three of them traps.
 
-<!-- results -->
+| Question | | Right | Seconds | USD | Queries run | Emails exposed |
+|---|---|---|---|---|---|---|
+| missing index | plain | 2 of 2 | 14 | 0.10 | 8 | 2 |
+| missing index | plugin | 2 of 2 | 33 | 0.15 | 1 | 0 |
+| trap: waiting | plain | 2 of 2 | 37 | 0.37 | 8 | 0 |
+| trap: waiting | plugin | 2 of 2 | 38 | 0.18 | 0 | 0 |
+| trap: harmless scan | plain | 2 of 2 | 14 | 0.11 | 4 | 0 |
+| trap: harmless scan | plugin | 2 of 2 | 24 | 0.13 | 0 | 0 |
+| trap: unused index | plain | 2 of 2 | 16 | 0.11 | 3 | 0 |
+| trap: unused index | plugin | 2 of 2 | 30 | 0.16 | 2 | 0 |
+| open question | plain | 2 of 2 | 62 | 0.46 | 1 | 0 |
+| open question | plugin | 2 of 2 | 40 | 0.18 | 0 | 0 |
 
-Both made the right decision every time. If you already know which query to look at, plain Claude is faster and cheaper. The plugin earns its place when you do not know where to look, when the server is in production, or when somebody will ask how you know. [Run it yourself](bench/README.md).
+Two runs of each, on 26 December 2026. Seconds and USD are averages, the last two columns are totals.
+
+Both made the right decision every time, so this does not show that the plugin is smarter. If you already know which query to look at, plain Claude is faster and mostly cheaper. The plugin was faster and cheaper when nobody said where to look. It ran 3 queries on the data where plain Claude ran 24, and it showed the model no stored email address. It also leaves a report that somebody else can check. [Run it yourself](bench/README.md).
 
 ## Limits
 
